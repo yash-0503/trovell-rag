@@ -45,4 +45,9 @@ reasonable window to publish a fix before disclosing it publicly.
   is not a laptop. `atrium doctor` says so.
 - `ALLOWED_MIME_TYPES` empty means any type the detector returns is
   accepted. Set it on a hostile upload surface.
-- The API binds `0.0.0.0` by default. Put it behind a proxy.
+- The API binds `127.0.0.1` by default; `atrium serve --host 0.0.0.0`
+  opts out, and warns when there is no key.
+- The **container** binds `0.0.0.0` and refuses to start without an
+  `API_KEY` — it cannot know whether the published port is reachable
+  from the network. Compose publishes it to `127.0.0.1` only. Set
+  `ATRIUM_ALLOW_UNAUTHENTICATED=1` to start it open anyway.
