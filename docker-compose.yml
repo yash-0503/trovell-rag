@@ -1,32 +1,32 @@
-# Atrium — local stack.
+# Trovell — local stack.
 #
 #   docker compose --profile qdrant up -d      # Qdrant + API + worker
 #   docker compose --profile pgvector up -d    # Postgres + pgvector + API + worker
 #
 # The API and the worker share one job queue (a SQLite file on the
-# `atrium-data` volume). Run as many workers as you like: they claim
+# `trovell-data` volume). Run as many workers as you like: they claim
 # jobs atomically, so no document is processed twice.
 #
 # `.env.docker` holds the container-side configuration — service
 # hostnames, not the hostnames on your laptop. Your own `.env` is for
-# running atrium directly on the host.
+# running trovell directly on the host.
 
-x-atrium-common: &atrium-common
+x-trovell-common: &trovell-common
   build:
     context: .
   env_file:
     - .env.docker
   volumes:
-    - atrium-data:/data
+    - trovell-data:/data
 
 services:
   api:
-    <<: *atrium-common
+    <<: *trovell-common
     ports:
       - "8000:8000"
     profiles: ["qdrant", "pgvector"] # Runs in both profiles
     healthcheck:
-      test: ["CMD", "python", "-m", "atrium.healthcheck"]
+      test: ["CMD", "python", "-m", "trovell.healthcheck"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -36,8 +36,8 @@ services:
   # claims and processes. Scale with:
   #   docker compose --profile qdrant up -d --scale worker=3
   worker:
-    <<: *atrium-common
-    command: ["python", "-m", "atrium.worker"]
+    <<: *trovell-common
+    command: ["python", "-m", "trovell.worker"]
     profiles: ["qdrant", "pgvector"]
     depends_on:
       api:
@@ -81,6 +81,6 @@ services:
       retries: 5
 
 volumes:
-  atrium-data:
+  trovell-data:
   qdrant-data:
   pg-data:

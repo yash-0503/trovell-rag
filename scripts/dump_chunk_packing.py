@@ -6,7 +6,7 @@ Regenerate the chunk-packing data the website shows.
 
     python scripts/dump_chunk_packing.py \
         --document tests/parsing_fixtures/26_gov_docx/source.docx \
-        --out ../atrium-web/src/lib/chunk-packings.json
+        --out ../trovell-web/src/lib/chunk-packings.json
 
 The page shows a document, the elements the parser made of it, and
 what each of the five chunking strategies did with those elements. The
@@ -71,8 +71,8 @@ def _preview(text: str, width: int = 48) -> str:
 
 
 def build(document: Path, target_chars: int, overlap_chars: int) -> dict:
-    from atrium.smart_chunker import STRATEGY_DISPATCH, ChunkConfig
-    from atrium.universal_parser import UniversalParser
+    from trovell.smart_chunker import STRATEGY_DISPATCH, ChunkConfig
+    from trovell.universal_parser import UniversalParser
 
     raw = document.read_bytes()
     elements = UniversalParser().parse(raw, document.name, DOCX_MIME)

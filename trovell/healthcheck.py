@@ -1,7 +1,7 @@
 """
-atrium/healthcheck.py
+trovell/healthcheck.py
 
-Container health probe: `python -m atrium.healthcheck`.
+Container health probe: `python -m trovell.healthcheck`.
 
 Answers one question — is the API process serving? — without pulling
 in the whole application. It talks to `/health` over HTTP and reports:

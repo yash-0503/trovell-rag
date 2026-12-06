@@ -11,8 +11,8 @@ adapters over the same file stand in for the two processes.
 
 from __future__ import annotations
 
-from atrium.local_store import SqliteAdapter
-from atrium.models import ChunkRecord, SourceMetadata
+from trovell.local_store import SqliteAdapter
+from trovell.models import ChunkRecord, SourceMetadata
 
 
 def _record(chunk_id, embedding, doc_id="doc1", run_id="run1", text="hello"):
@@ -42,7 +42,7 @@ def _ids(hits):
 
 
 def test_a_search_sees_a_chunk_written_by_another_process(tmp_path):
-    path = str(tmp_path / "atrium_local.db")
+    path = str(tmp_path / "trovell_local.db")
     api = _store(path)
     api.ensure_collection("documents", 3)
     api.upsert([_record("c1", [1.0, 0.0, 0.0])])
@@ -60,7 +60,7 @@ def test_a_search_sees_a_chunk_written_by_another_process(tmp_path):
 
 
 def test_a_search_stops_seeing_a_chunk_another_process_deleted(tmp_path):
-    path = str(tmp_path / "atrium_local.db")
+    path = str(tmp_path / "trovell_local.db")
     api = _store(path)
     api.ensure_collection("documents", 3)
     api.upsert([_record("c1", [1.0, 0.0, 0.0])])
@@ -75,7 +75,7 @@ def test_a_search_stops_seeing_a_chunk_another_process_deleted(tmp_path):
 
 
 def test_an_unchanged_corpus_is_still_served_from_memory(tmp_path):
-    path = str(tmp_path / "atrium_local.db")
+    path = str(tmp_path / "trovell_local.db")
     api = _store(path)
     api.ensure_collection("documents", 3)
     api.upsert([_record("c1", [1.0, 0.0, 0.0])])

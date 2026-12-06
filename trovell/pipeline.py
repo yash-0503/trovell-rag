@@ -4,9 +4,9 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
-from atrium.adapters import EmbeddingAdapter, VectorDBAdapter
-from atrium.errors import NoReadableContentError
-from atrium.models import ChunkRecord, SourceMetadata
+from trovell.adapters import EmbeddingAdapter, VectorDBAdapter
+from trovell.errors import NoReadableContentError
+from trovell.models import ChunkRecord, SourceMetadata
 
 log = logging.getLogger("ingest.pipeline")
 
@@ -14,8 +14,8 @@ log = logging.getLogger("ingest.pipeline")
 # routes through the dispatcher so /jobs picks up the same chunking
 # the consumer-facing /ingest + /retrieval_lab endpoints use, and so
 # future preset/strategy changes propagate without a pipeline edit.
-from atrium.smart_chunker import DEFAULT_CHUNKING_MODE, chunk_with_mode
-from atrium.universal_parser import PAGE_LEVEL_SKIP_REASONS, UniversalParser
+from trovell.smart_chunker import DEFAULT_CHUNKING_MODE, chunk_with_mode
+from trovell.universal_parser import PAGE_LEVEL_SKIP_REASONS, UniversalParser
 
 # ---------------------------------------------------------------------------
 # Per-document locking
@@ -53,7 +53,7 @@ def _check_document_size(elements, chunks) -> None:
     memory until the whole document has been embedded. Without a
     ceiling, a legal upload is a way to take the process out of memory.
     """
-    from atrium.config import env_int
+    from trovell.config import env_int
 
     max_chunks = env_int("MAX_CHUNKS_PER_DOCUMENT")
     max_pages = env_int("MAX_PAGES_PER_DOCUMENT")
@@ -73,7 +73,7 @@ def _check_document_size(elements, chunks) -> None:
 
 
 def _build_chunk_record(
-    sc,  # atrium.smart_chunker.ChunkRecord (dataclass; type-avoided for import cost)
+    sc,  # trovell.smart_chunker.ChunkRecord (dataclass; type-avoided for import cost)
     ingest_run_id: str,
 ) -> ChunkRecord:
     """Project a smart-chunker ChunkRecord into the FastAPI ChunkRecord,

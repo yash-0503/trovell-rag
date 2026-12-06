@@ -32,14 +32,14 @@ missing.
 PyMuPDF remains available for the deployments that want its speed.
 It is AGPL-3.0, and AGPL §13 reaches a service offered over a
 network, so it is an opt-in extra rather than a runtime dependency.
-Atrium itself is MIT under either choice.
+Trovell itself is MIT under either choice.
 
 The backends are not interchangeable in behaviour. They extract text
 with different geometry, order blocks differently, and infer bold and
 monospace differently. The benchmark in `eval_v2/` is the instrument
 for measuring that difference rather than guessing at it.
 
-Select a backend with the `ATRIUM_PDF_BACKEND` environment variable:
+Select a backend with the `TROVELL_PDF_BACKEND` environment variable:
 `pdfplumber` (default), `pymupdf`.
 """
 from __future__ import annotations
@@ -65,7 +65,7 @@ __all__ = [
     "BACKEND_ENV_VAR",
 ]
 
-BACKEND_ENV_VAR = "ATRIUM_PDF_BACKEND"
+BACKEND_ENV_VAR = "TROVELL_PDF_BACKEND"
 
 # The default backend. pdfplumber is MIT licensed; PyMuPDF is AGPL-3.0
 # and is opt-in.
@@ -1255,7 +1255,7 @@ def backend_licence(name: Optional[str] = None) -> str:
 def get_backend(name: Optional[str] = None) -> PdfBackend:
     """The selected backend.
 
-    `ATRIUM_PDF_BACKEND` chooses it; `pdfplumber` is the default. MIT
+    `TROVELL_PDF_BACKEND` chooses it; `pdfplumber` is the default. MIT
     code that can import an AGPL library is not itself AGPL, but
     shipping the AGPL library inside an MIT distribution would be, so
     the permissive backend is the one that ships by default.

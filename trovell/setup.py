@@ -1,4 +1,4 @@
-"""The setup wizard behind `atrium init`.
+"""The setup wizard behind `trovell init`.
 
 A first-run wizard has one job: leave the machine in a state where the
 product works, without the user having to know what a vector database
@@ -175,9 +175,9 @@ class Environment:
 
 
 def brand(console, subtitle: str = "") -> None:
-    """The Atrium header, animated: this is the first thing `init` shows."""
-    from atrium import __version__
-    from atrium.ui import brand as _brand
+    """The Trovell header, animated: this is the first thing `init` shows."""
+    from trovell import __version__
+    from trovell.ui import brand as _brand
 
     _brand(console, subtitle, __version__, animate=True)
 
@@ -256,7 +256,7 @@ def detect_environment() -> Environment:
 
     env.tesseract_installed = _which("tesseract")
     try:
-        from atrium.config import env_str
+        from trovell.config import env_str
 
         env.tesseract_cmd = (env_str("TESSERACT_CMD") or "").strip()
     except Exception:
@@ -303,10 +303,10 @@ def embedder_from_values(values: Dict[str, str]):
     model = values.get("EMBED_MODEL") or "bge-large"
     dim = int(values.get("EMBED_DIM") or 0)
     if provider in ("fastembed", "local", "inprocess", "in-process"):
-        from atrium.local_embedder import FastEmbedEmbedder
+        from trovell.local_embedder import FastEmbedEmbedder
 
         return FastEmbedEmbedder(model=model, dim=dim or None)
-    from atrium.adapters import OpenAICompatibleEmbedder
+    from trovell.adapters import OpenAICompatibleEmbedder
 
     clean = (values.get("EMBED_BASE_URL") or "").strip().rstrip("/")
     if clean.endswith("/v1"):  # strip only a trailing /v1, never one mid-URL
@@ -323,17 +323,17 @@ def store_from_values(values: Dict[str, str]):
     """The vector store a set of .env values describes."""
     kind = (values.get("VECTOR_DB") or "sqlite").strip().lower()
     if kind in ("sqlite", "local", "file"):
-        from atrium.local_store import SqliteAdapter
+        from trovell.local_store import SqliteAdapter
 
-        return SqliteAdapter(path=values.get("LOCAL_DB_PATH") or "atrium_local.db")
+        return SqliteAdapter(path=values.get("LOCAL_DB_PATH") or "trovell_local.db")
     if kind == "qdrant":
-        from atrium.adapters import QdrantAdapter
+        from trovell.adapters import QdrantAdapter
 
         return QdrantAdapter(
             host=values.get("QDRANT_HOST") or "localhost",
             port=int(values.get("QDRANT_PORT") or 6333),
         )
-    from atrium.adapters import PgVectorAdapter
+    from trovell.adapters import PgVectorAdapter
 
     return PgVectorAdapter(conn_info=values.get("PG_CONN") or "")
 
@@ -404,13 +404,13 @@ def verify(values: Dict[str, str]) -> List[Check]:
                 detail
                 or getattr(embedder, "base_url", "")
                 or getattr(embedder, "model_name", ""),
-                "Run `atrium init` to point at a reachable endpoint",
+                "Run `trovell init` to point at a reachable endpoint",
             )
         )
 
         if ok:
             try:
-                vectors = embedder.embed(["atrium"])
+                vectors = embedder.embed(["trovell"])
                 actual = len(vectors[0]) if vectors else 0
                 expected = int(values.get("EMBED_DIM") or 0)
                 if expected and actual != expected:
@@ -489,7 +489,7 @@ def verify(values: Dict[str, str]) -> List[Check]:
 
     if (values.get("OCR_ENABLED") or "0").strip() in ("1", "true", "yes", "on"):
         try:
-            from atrium.ocr_adapter import probe_ocr
+            from trovell.ocr_adapter import probe_ocr
 
             ok, detail = probe_ocr(
                 provider=values.get("OCR_PROVIDER", ""),
@@ -503,7 +503,7 @@ def verify(values: Dict[str, str]) -> List[Check]:
                 "ocr engine",
                 ok,
                 detail,
-                "Install `atrium-rag[ocr]`, or turn OCR off — with OCR "
+                "Install `trovell-rag[ocr]`, or turn OCR off — with OCR "
                 "enabled but unusable, scanned pages are silently skipped",
             )
         )
@@ -513,7 +513,7 @@ def verify(values: Dict[str, str]) -> List[Check]:
                 "ocr engine",
                 True,
                 "disabled — scanned pages will not be read",
-                "Run `atrium init` to enable OCR for scanned pages",
+                "Run `trovell init` to enable OCR for scanned pages",
             )
         )
 
@@ -539,8 +539,8 @@ def _write_env_file(
     """
     sources = sources or {}
     lines = [
-        "# --- atrium configuration ---",
-        "# Written by `atrium init`. Edit freely; `atrium doctor` re-checks it.",
+        "# --- trovell configuration ---",
+        "# Written by `trovell init`. Edit freely; `trovell doctor` re-checks it.",
         "",
     ]
     for key, value in values.items():
@@ -611,10 +611,10 @@ def _menu(
 
     `current` preselects an entry, so editing a section starts from
     what is already configured. Drawing and key handling live in
-    atrium.ui, which also falls back to a numbered prompt when stdin is
+    trovell.ui, which also falls back to a numbered prompt when stdin is
     not a terminal.
     """
-    from atrium import ui
+    from trovell import ui
 
     choices = list(options)
     if allow_other:
@@ -635,7 +635,7 @@ def _plain(text: str) -> str:
 
 
 def _yes_no(console, title: str, default: bool = False, hint: str = "") -> bool:
-    from atrium import ui
+    from trovell import ui
 
     options = [("Yes", hint), ("No", "")]
     return ui.select(console, title, options, 0 if default else 1) == 0
@@ -730,7 +730,7 @@ class _Wizard:
             )
         else:
             self.drop("QDRANT_HOST", "QDRANT_PORT", "PG_CONN")
-            self.set("LOCAL_DB_PATH", self.cur("LOCAL_DB_PATH", "atrium_local.db"), "default")
+            self.set("LOCAL_DB_PATH", self.cur("LOCAL_DB_PATH", "trovell_local.db"), "default")
 
     def ask_embeddings(self) -> None:
         import typer
@@ -856,7 +856,7 @@ class _Wizard:
 
     def _check_ocr_engine(self, provider: str) -> None:
         try:
-            from atrium.ocr_adapter import probe_ocr
+            from trovell.ocr_adapter import probe_ocr
 
             ok, detail = probe_ocr(
                 provider=provider,
@@ -875,7 +875,7 @@ class _Wizard:
         others = [key for key, _ in OCR_PROVIDERS if key != provider]
         for other in others:
             try:
-                from atrium.ocr_adapter import probe_ocr
+                from trovell.ocr_adapter import probe_ocr
 
                 alt_ok, alt_detail = probe_ocr(
                     provider=other, lang=self.cur("OCR_LANG", "eng"),
@@ -894,8 +894,8 @@ class _Wizard:
                 return
         self.console.print(
             "[warn]No OCR engine on this machine can be used. Install one with "
-            '`pip install "atrium-rag[ocr]"` (rapidocr needs no binary), or '
-            "run `atrium init` again afterwards.[/]"
+            '`pip install "trovell-rag[ocr]"` (rapidocr needs no binary), or '
+            "run `trovell init` again afterwards.[/]"
         )
 
     def ask_rerank(self) -> None:
@@ -1006,7 +1006,7 @@ def _review_sections(values: Dict[str, str]):
     else:
         store_rows = [
             ("Backend", "SQLite (local file)"),
-            ("File", g("LOCAL_DB_PATH", "atrium_local.db")),
+            ("File", g("LOCAL_DB_PATH", "trovell_local.db")),
         ]
 
     if g("EMBED_PROVIDER", "http") == "fastembed":
@@ -1073,7 +1073,7 @@ def _edit_single_key(w: _Wizard, console) -> None:
     """Pick any setting by name and give it a new value."""
     import typer
 
-    from atrium import ui
+    from trovell import ui
 
     # Include all known section keys, defaults, and current values so every field is editable
     all_keys = sorted(set(_SECTION_KEYS) | set(w.defaults) | set(w.values))
@@ -1086,7 +1086,7 @@ def _edit_single_key(w: _Wizard, console) -> None:
         )
         for key in all_keys
     ]
-    options.append(("type another key", "any setting atrium reads"))
+    options.append(("type another key", "any setting trovell reads"))
     index = ui.select(console, "Which setting?", options)
     if index == len(options) - 1:
         key = typer.prompt("Key").strip().upper()
@@ -1105,7 +1105,7 @@ def _review_loop(w: _Wizard, target: Path, console) -> bool:
 
     Returns True when the configuration should be written.
     """
-    from atrium import ui
+    from trovell import ui
 
     first = True
     while True:
@@ -1174,7 +1174,7 @@ def _choose_non_interactive(env: Environment, existing: Dict[str, str], set_valu
         set_value("QDRANT_PORT", "6333", "detected")
     else:
         set_value("VECTOR_DB", "sqlite", "detected")
-        set_value("LOCAL_DB_PATH", "atrium_local.db", "detected")
+        set_value("LOCAL_DB_PATH", "trovell_local.db", "detected")
     if env.fastembed_installed:
         set_value("EMBED_PROVIDER", "fastembed", "detected")
         set_value("EMBED_MODEL", "BAAI/bge-small-en-v1.5", "detected")
@@ -1246,7 +1246,7 @@ def _offer_actions(
                 lambda: subprocess.run(["open", "-a", "Docker"], check=True, timeout=60),
             )
             console.print(
-                "[dim]Docker takes a moment to start; run `atrium doctor` again after it is up.[/]"
+                "[dim]Docker takes a moment to start; run `trovell doctor` again after it is up.[/]"
             )
         elif env.docker_installed:
             offer(
@@ -1260,9 +1260,9 @@ def _offer_actions(
 
     if values.get("EMBED_PROVIDER") == "fastembed" and not env.fastembed_installed:
         offer(
-            "Install the local embedder? (pip install \"atrium-rag[local]\")",
+            "Install the local embedder? (pip install \"trovell-rag[local]\")",
             lambda: subprocess.run(
-                [sys.executable, "-m", "pip", "install", "atrium-rag[local]"],
+                [sys.executable, "-m", "pip", "install", "trovell-rag[local]"],
                 check=True,
                 timeout=900,
             ),
@@ -1299,14 +1299,14 @@ def _offer_actions(
                     )
                     if _yes_no(
                         console,
-                        "Install rapidocr for OCR? (pip install \"atrium-rag[ocr]\")",
+                        "Install rapidocr for OCR? (pip install \"trovell-rag[ocr]\")",
                         True,
                         "pip-only — no binary to install",
                     ):
                         try:
                             subprocess.run(
                                 [sys.executable, "-m", "pip", "install",
-                                 "atrium-rag[ocr]"],
+                                 "trovell-rag[ocr]"],
                                 check=True,
                                 timeout=900,
                             )
@@ -1316,9 +1316,9 @@ def _offer_actions(
                             console.print(f"[bad]could not:[/] {exc}")
             else:
                 offer(
-                    'Install the OCR engine? (pip install "atrium-rag[ocr]")',
+                    'Install the OCR engine? (pip install "trovell-rag[ocr]")',
                     lambda: subprocess.run(
-                        [sys.executable, "-m", "pip", "install", "atrium-rag[ocr]"],
+                        [sys.executable, "-m", "pip", "install", "trovell-rag[ocr]"],
                         check=True,
                         timeout=900,
                     ),
@@ -1343,7 +1343,7 @@ def run_wizard(
     err_console=None,
 ) -> int:
     """Run the wizard. Returns a process exit code."""
-    from atrium import ui
+    from trovell import ui
 
     console = console or _console()
     err_console = err_console or _err_console()
@@ -1409,8 +1409,8 @@ def run_wizard(
         console.print()
         ui.launch_ready(console, "All systems ready")
         console.print(
-            "[dim]Next:[/] [key]atrium demo[/] to see it work, "
-            "or [key]atrium serve[/] to run the API."
+            "[dim]Next:[/] [key]trovell demo[/] to see it work, "
+            "or [key]trovell serve[/] to run the API."
         )
     else:
         err_console.print()
@@ -1432,7 +1432,7 @@ def run_wizard(
                 return 0
 
         err_console.print(
-            "[dim]Edit the file and run[/] [key]atrium doctor[/] [dim]to re-check.[/]"
+            "[dim]Edit the file and run[/] [key]trovell doctor[/] [dim]to re-check.[/]"
         )
     return 0 if ok else 1
 
@@ -1462,7 +1462,7 @@ def _offer_new_store(
     store_check = next((c for c in checks if c.name == "vector store"), None)
     if store_check is None or store_check.ok or "dim" not in store_check.detail:
         return False
-    path = Path(values.get("LOCAL_DB_PATH") or "atrium_local.db").expanduser()
+    path = Path(values.get("LOCAL_DB_PATH") or "trovell_local.db").expanduser()
     if not path.exists():
         return False
     if not typer.confirm(
@@ -1483,7 +1483,7 @@ def _offer_new_store(
 def _console():
     from rich.console import Console
 
-    from atrium.ui import THEME
+    from trovell.ui import THEME
 
     return Console(theme=THEME)
 
@@ -1491,12 +1491,12 @@ def _console():
 def _err_console():
     from rich.console import Console
 
-    from atrium.ui import THEME
+    from trovell.ui import THEME
 
     return Console(theme=THEME, stderr=True)
 
 
 def _version() -> str:
-    from atrium import __version__
+    from trovell import __version__
 
     return __version__

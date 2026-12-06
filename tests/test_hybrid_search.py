@@ -31,9 +31,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from atrium.bm25 import BM25Index, contains_cjk, tokenize
-from atrium.corpus_index import CorpusBm25Index, build_bm25_index
-from atrium.retrieval import _should_consult_bm25, retrieve_and_rerank
+from trovell.bm25 import BM25Index, contains_cjk, tokenize
+from trovell.corpus_index import CorpusBm25Index, build_bm25_index
+from trovell.retrieval import _should_consult_bm25, retrieve_and_rerank
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -423,9 +423,9 @@ class TestSearchEndpointHybrid:
     def client(self, monkeypatch):
         from fastapi.testclient import TestClient
 
-        from atrium.job_store import JobStore
-        from atrium.local_store import SqliteAdapter
-        from atrium.main import app
+        from trovell.job_store import JobStore
+        from trovell.local_store import SqliteAdapter
+        from trovell.main import app
 
         embedder = MagicMock()
         embedder.embed.return_value = [[0.0] * 8]
@@ -433,9 +433,9 @@ class TestSearchEndpointHybrid:
         embedder.health.return_value = True
 
         # A real store, so the lexical index is built from real rows.
-        store = SqliteAdapter(path=os.path.join(tempfile.mkdtemp(), "atrium_local.db"))
+        store = SqliteAdapter(path=os.path.join(tempfile.mkdtemp(), "trovell_local.db"))
         store.ensure_collection("documents", 8)
-        from atrium.models import ChunkRecord, SourceMetadata
+        from trovell.models import ChunkRecord, SourceMetadata
 
         store.replace_chunks("d1", [
             ChunkRecord(
@@ -447,9 +447,9 @@ class TestSearchEndpointHybrid:
             )
         ], "r1")
 
-        monkeypatch.setattr("atrium.main.embedder", embedder)
-        monkeypatch.setattr("atrium.main.db", store)
-        monkeypatch.setattr("atrium.main.job_store", JobStore(db_path=":memory:"))
+        monkeypatch.setattr("trovell.main.embedder", embedder)
+        monkeypatch.setattr("trovell.main.db", store)
+        monkeypatch.setattr("trovell.main.job_store", JobStore(db_path=":memory:"))
         return TestClient(app)
 
     def test_search_reports_whether_it_was_hybrid(self, client):
@@ -507,10 +507,10 @@ class TestListChunks:
             assert chunk["text"], "a chunk with no text cannot be indexed"
 
     def test_sqlite_lists_its_corpus(self, tmp_path):
-        from atrium.local_store import SqliteAdapter
-        from atrium.models import ChunkRecord, SourceMetadata
+        from trovell.local_store import SqliteAdapter
+        from trovell.models import ChunkRecord, SourceMetadata
 
-        store = SqliteAdapter(path=str(tmp_path / "atrium_local.db"))
+        store = SqliteAdapter(path=str(tmp_path / "trovell_local.db"))
         store.ensure_collection("documents", 4)
         store.replace_chunks("d1", [
             ChunkRecord(
@@ -539,8 +539,8 @@ class TestListChunks:
 
         from qdrant_client import QdrantClient
 
-        from atrium.adapters import QdrantAdapter
-        from atrium.models import ChunkRecord, SourceMetadata
+        from trovell.adapters import QdrantAdapter
+        from trovell.models import ChunkRecord, SourceMetadata
 
         adapter = QdrantAdapter.__new__(QdrantAdapter)
         adapter.client = QdrantClient(":memory:")

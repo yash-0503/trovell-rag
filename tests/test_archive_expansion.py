@@ -15,8 +15,8 @@ import zipfile
 
 import pytest
 
-from atrium import universal_parser
-from atrium.universal_parser import UniversalParser
+from trovell import universal_parser
+from trovell.universal_parser import UniversalParser
 
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 EPUB = "application/epub+zip"

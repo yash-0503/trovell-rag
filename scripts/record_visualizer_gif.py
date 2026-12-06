@@ -6,11 +6,11 @@ Regenerate the GIF the README shows: the chunk visualiser, parsing a
 real document.
 
     # 1. a server, on a port of your choosing
-    atrium serve --port 8077
+    trovell serve --port 8077
 
     # 2. the recording
     python scripts/record_visualizer_gif.py \
-        --document ../atrium-benchmarks/tests/benchmarks/fixtures/24_nist_incident_handling/source.pdf \
+        --document ../trovell-benchmarks/tests/benchmarks/fixtures/24_nist_incident_handling/source.pdf \
         --out docs/images/visualize.gif
 
     # 3. look at it
@@ -91,7 +91,7 @@ async def record(
     """Drive the page and collect (seconds, jpeg) frames."""
     import websockets
 
-    profile = f"/tmp/atrium-gif-profile-{port}"
+    profile = f"/tmp/trovell-gif-profile-{port}"
     proc = subprocess.Popen(
         [
             chrome,

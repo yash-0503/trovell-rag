@@ -34,7 +34,7 @@ import uuid
 
 import pytest
 
-from atrium.models import ChunkRecord, SourceMetadata
+from trovell.models import ChunkRecord, SourceMetadata
 
 # The collection the Qdrant adapter's probe reads. It is hardcoded
 # there, so the live test has to use the same name.
@@ -101,7 +101,7 @@ def _record(schema_version: int, dim: int = 4) -> ChunkRecord:
 class TestPgVectorLive:
     @pytest.fixture
     def adapter(self):
-        from atrium.adapters import PgVectorAdapter
+        from trovell.adapters import PgVectorAdapter
 
         adapter = PgVectorAdapter(conn_info=_pg_conn())
         yield adapter
@@ -173,7 +173,7 @@ class TestPgVectorLive:
 class TestQdrantLive:
     @pytest.fixture
     def adapter(self):
-        from atrium.adapters import QdrantAdapter
+        from trovell.adapters import QdrantAdapter
 
         adapter = QdrantAdapter(
             host=os.environ.get("QDRANT_HOST", "localhost"),

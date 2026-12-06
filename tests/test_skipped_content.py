@@ -22,9 +22,9 @@ from __future__ import annotations
 
 import pytest
 
-from atrium.errors import NoReadableContentError
-from atrium.pipeline import describe_skipped, format_skipped
-from atrium.universal_parser import UniversalParser
+from trovell.errors import NoReadableContentError
+from trovell.pipeline import describe_skipped, format_skipped
+from trovell.universal_parser import UniversalParser
 
 # A one-pixel JPEG. Nothing can read it without an OCR or vision
 # adapter, which is the point: the parse has to drop it and say so.
@@ -65,7 +65,7 @@ class TestParserDropsWhatItCannotRead:
         """A page skip means the document is short of content it should
         have; an image skip means one picture is missing from an
         otherwise readable page."""
-        from atrium.universal_parser import PAGE_LEVEL_SKIP_REASONS
+        from trovell.universal_parser import PAGE_LEVEL_SKIP_REASONS
 
         assert "no_vision_or_ocr_adapter" in PAGE_LEVEL_SKIP_REASONS
         assert "image_blank" not in PAGE_LEVEL_SKIP_REASONS
@@ -97,7 +97,7 @@ class TestTheIngest:
     """A document with nothing readable in it must not look ingested."""
 
     def _ingest(self, db, parser, filename="photo.jpg", mime="image/jpeg"):
-        from atrium.pipeline import ingest_document
+        from trovell.pipeline import ingest_document
 
         class _Embedder:
             dimension = 4
@@ -116,9 +116,9 @@ class TestTheIngest:
         )
 
     def test_an_unreadable_document_fails_the_ingest(self, tmp_path):
-        from atrium.local_store import SqliteAdapter
+        from trovell.local_store import SqliteAdapter
 
-        store = SqliteAdapter(path=str(tmp_path / "atrium_local.db"))
+        store = SqliteAdapter(path=str(tmp_path / "trovell_local.db"))
         store.ensure_collection("documents", 4)
         with pytest.raises(NoReadableContentError) as excinfo:
             self._ingest(store, UniversalParser())
@@ -128,9 +128,9 @@ class TestTheIngest:
         assert "OCR_ENABLED" in message and "VISION_ENABLED" in message
 
     def test_the_failure_carries_the_counts(self, tmp_path):
-        from atrium.local_store import SqliteAdapter
+        from trovell.local_store import SqliteAdapter
 
-        store = SqliteAdapter(path=str(tmp_path / "atrium_local.db"))
+        store = SqliteAdapter(path=str(tmp_path / "trovell_local.db"))
         store.ensure_collection("documents", 4)
         with pytest.raises(NoReadableContentError) as excinfo:
             self._ingest(store, UniversalParser())
@@ -140,17 +140,17 @@ class TestTheIngest:
     def test_it_is_a_value_error(self, tmp_path):
         """So the API answers 422 — the document is the problem — and not
         503, which would tell the client to retry."""
-        from atrium.local_store import SqliteAdapter
+        from trovell.local_store import SqliteAdapter
 
-        store = SqliteAdapter(path=str(tmp_path / "atrium_local.db"))
+        store = SqliteAdapter(path=str(tmp_path / "trovell_local.db"))
         store.ensure_collection("documents", 4)
         with pytest.raises(ValueError):
             self._ingest(store, UniversalParser())
 
     def test_nothing_was_stored(self, tmp_path):
-        from atrium.local_store import SqliteAdapter
+        from trovell.local_store import SqliteAdapter
 
-        store = SqliteAdapter(path=str(tmp_path / "atrium_local.db"))
+        store = SqliteAdapter(path=str(tmp_path / "trovell_local.db"))
         store.ensure_collection("documents", 4)
         with pytest.raises(NoReadableContentError):
             self._ingest(store, UniversalParser())
@@ -163,9 +163,9 @@ class TestTheIngest:
         the elements, not on the skips — a PDF with three scanned pages
         and forty typed ones is a document that was ingested.
         """
-        from atrium.local_store import SqliteAdapter
-        from atrium.pipeline import ingest_document
-        from atrium.universal_parser import ParsedElement
+        from trovell.local_store import SqliteAdapter
+        from trovell.pipeline import ingest_document
+        from trovell.universal_parser import ParsedElement
 
         class _MixedParser:
             """A document that is mostly readable, with some pages that
@@ -185,7 +185,7 @@ class TestTheIngest:
             def embed(self, texts):
                 return [[0.1, 0.2, 0.3, 0.4] for _ in texts]
 
-        store = SqliteAdapter(path=str(tmp_path / "atrium_local.db"))
+        store = SqliteAdapter(path=str(tmp_path / "trovell_local.db"))
         store.ensure_collection("documents", 4)
         result = ingest_document(
             doc_id="doc-1",
@@ -207,11 +207,11 @@ class TestTheJobRow:
     """The skip is recorded on the job, so it can be asked about later."""
 
     def test_the_job_row_records_the_skip(self, tmp_path):
-        from atrium.job_store import JobStore
-        from atrium.local_store import SqliteAdapter
-        from atrium.pipeline import run_ingestion
+        from trovell.job_store import JobStore
+        from trovell.local_store import SqliteAdapter
+        from trovell.pipeline import run_ingestion
 
-        store = SqliteAdapter(path=str(tmp_path / "atrium_local.db"))
+        store = SqliteAdapter(path=str(tmp_path / "trovell_local.db"))
         store.ensure_collection("documents", 4)
         jobs = JobStore(db_path=str(tmp_path / "jobs.db"))
         job_id = "job-1"

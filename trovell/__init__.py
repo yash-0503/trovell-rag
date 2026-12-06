@@ -1,5 +1,5 @@
 """
-atrium — RAG ingestion engine.
+trovell — RAG ingestion engine.
 
 A FastAPI-based document ingestion service that parses, chunks, embeds,
 and stores PDFs, Office documents, HTML, Markdown, and more into a
@@ -9,9 +9,9 @@ Dense retrieval.
 
 Quickstart::
 
-    from atrium.pipeline import run_ingestion
-    from atrium.adapters import QdrantAdapter
-    from atrium.embedder_config import build_embedder
+    from trovell.pipeline import run_ingestion
+    from trovell.adapters import QdrantAdapter
+    from trovell.embedder_config import build_embedder
 
     db = QdrantAdapter(host="localhost", port=6333)
     embedder = build_embedder()
@@ -28,15 +28,15 @@ __version__ = "0.1.0"
 
 # Load `.env` into the process environment exactly once, here — before
 # any submodule reads a setting. This is the fix for a real hole:
-# `uvicorn atrium.main:app` used to ignore `.env` completely (there is
+# `uvicorn trovell.main:app` used to ignore `.env` completely (there is
 # no python-dotenv dependency), so an operator who set `API_KEY` in
 # `.env` and booted the server with uvicorn directly got a server with
 # no authentication on any route.
 #
-# Importing `atrium.config` here — rather than in each submodule —
+# Importing `trovell.config` here — rather than in each submodule —
 # guarantees the load happens first no matter which module the
 # operator imported.
-from atrium.config import load_env_file as _load_env_file
+from trovell.config import load_env_file as _load_env_file
 
 _load_env_file()
 

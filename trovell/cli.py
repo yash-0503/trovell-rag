@@ -1,10 +1,10 @@
 """
-atrium/cli.py
+trovell/cli.py
 
 Configure and operate the Universal RAG ingestion server.
 
 The CLI is the primary interface — HTTP is secondary. A developer
-should be able to go from `pip install atrium` to "my documents are
+should be able to go from `pip install trovell` to "my documents are
 searchable" without writing a single HTTP request.
 
 Commands:
@@ -22,7 +22,7 @@ Commands:
   serve       Boot uvicorn with the FastAPI service.
   version     Print the package version.
 
-Every command reads `.env` fresh. `atrium.config` owns the precedence
+Every command reads `.env` fresh. `trovell.config` owns the precedence
 chain (real environment > `.env` > built-in default) and the defaults
 table, so the wizard, the runtime and `doctor` cannot disagree about
 what a setting means.
@@ -38,8 +38,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import typer
 
-from atrium import __version__
-from atrium.config import (
+from trovell import __version__
+from trovell.config import (
     DEFAULTS,
     env_path,
     load_env_file,
@@ -47,11 +47,38 @@ from atrium.config import (
 )
 
 app = typer.Typer(
-    name="atrium",
-    help="Configure and operate the Atrium ingestion server.",
+    name="trovell",
+    help="Configure and operate the Trovell ingestion server.",
     no_args_is_help=True,
     add_completion=False,
 )
+
+
+# ---------------------------------------------------------------------------
+# Legacy name
+#
+# The product was renamed from Atrium to Trovell. The `atrium` console
+# script still exists for one release so that existing scripts and CI
+# jobs keep working, but it says so on every run.
+# ---------------------------------------------------------------------------
+
+
+def _warn_if_legacy_invocation() -> None:
+    """Print a deprecation notice when the CLI runs as `atrium`."""
+    if Path(sys.argv[0]).stem != "atrium":
+        return
+    console = Console()
+    console.print(
+        "[yellow]The `atrium` command is deprecated.[/] The product is now "
+        "Trovell — use [bold]trovell[/] instead. The alias will be removed "
+        "in the next release.",
+    )
+
+
+@app.callback()
+def _root() -> None:
+    """Trovell — universal RAG ingestion."""
+    _warn_if_legacy_invocation()
 
 
 # ---------------------------------------------------------------------------
@@ -66,8 +93,8 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from atrium.smart_chunker import DEFAULT_CHUNKING_MODE
-from atrium.ui import THEME, space_status
+from trovell.smart_chunker import DEFAULT_CHUNKING_MODE
+from trovell.ui import THEME, space_status
 
 console = Console(theme=THEME)
 
@@ -78,8 +105,8 @@ def _err_console() -> Console:
 
 
 def _brand(subtitle: str = "") -> None:
-    """The Atrium header, on the commands that print something."""
-    from atrium.setup import brand
+    """The Trovell header, on the commands that print something."""
+    from trovell.setup import brand
 
     brand(console, subtitle)
 
@@ -87,7 +114,7 @@ def _brand(subtitle: str = "") -> None:
 def _quiet_logs(verbose: bool = False) -> None:
     """Keep CLI output readable.
 
-    The atrium library logs at INFO — useful on a server, noise in a
+    The trovell library logs at INFO — useful on a server, noise in a
     terminal. The CLI shows its own progress instead; `--verbose`
     turns the library logs back on.
     """
@@ -95,7 +122,7 @@ def _quiet_logs(verbose: bool = False) -> None:
         return
     import logging
 
-    for name in ("httpx", "httpcore", "ingest", "atrium"):
+    for name in ("httpx", "httpcore", "ingest", "trovell"):
         logging.getLogger(name).setLevel(logging.WARNING)
 
 
@@ -103,7 +130,7 @@ def _quiet_logs(verbose: bool = False) -> None:
 # Schema -- one entry per env key the wizard manages.
 #
 # There is deliberately no "default" key here. Defaults live in
-# `atrium.config.DEFAULTS`, which is the single source of truth shared
+# `trovell.config.DEFAULTS`, which is the single source of truth shared
 # with the runtime and `doctor`. A second copy of a default is how
 # `EMBED_BASE_URL` ended up with four different values.
 #
@@ -247,7 +274,7 @@ CONFIG_KEYS: Dict[str, Dict[str, Any]] = {entry["key"]: entry for entry in CONFI
 # out of the interactive wizard to avoid asking about them; the
 # schema validator only warns (doesn't fail) when these are absent.
 #
-# The value is the type, not a bare set: `atrium configure` coerces
+# The value is the type, not a bare set: `trovell configure` coerces
 # whatever it is given, so it needs to know whether a key is an int,
 # a bool or a string.
 _MANAGED_BY_RUNTIME: Dict[str, str] = {
@@ -286,7 +313,7 @@ _SECRET_RUNTIME_KEYS = {"COHERE_API_KEY"}
 def _runtime_entries() -> Dict[str, Dict[str, Any]]:
     """Schema-shaped entries for the runtime-managed keys.
 
-    `atrium init` writes these too — with their current or default
+    `trovell init` writes these too — with their current or default
     value — so a freshly initialised `.env` shows every knob an
     operator can turn. Hiding 24 of them behind "see the docs" is how
     a config surface feels like a trap.
@@ -301,7 +328,7 @@ def _runtime_entries() -> Dict[str, Dict[str, Any]]:
     }
 
 
-# Every key `atrium init` and `atrium configure` know about.
+# Every key `trovell init` and `trovell configure` know about.
 _ALL_KEYS: Dict[str, Dict[str, Any]] = {
     **CONFIG_KEYS,
     **_runtime_entries(),
@@ -388,14 +415,14 @@ def _write_env(path: Path, values: Dict[str, str]) -> None:
         out.append(f"{key}={_format_value(entry, values[key])}{comment}")
         written.add(key)
 
-    # Only keys the caller actually supplied get appended. `atrium init`
-    # supplies every key (so the file comes out complete); `atrium
+    # Only keys the caller actually supplied get appended. `trovell init`
+    # supplies every key (so the file comes out complete); `trovell
     # configure` supplies one (so it doesn't pad the file with blanks).
     missing = [k for k in _ALL_KEYS if k not in written and k in values]
     if missing:
         if out and out[-1].strip():
             out.append("")
-        out.append("# --- added by atrium ---")
+        out.append("# --- added by trovell ---")
         for key in missing:
             entry = _ALL_KEYS[key]
             out.append(f"{key}={_format_value(entry, values[key])}")
@@ -440,10 +467,10 @@ def _effective_values(values: Dict[str, str]) -> Dict[str, str]:
 
     The `.env` file's values on top of the built-in defaults, with the
     same precedence the runtime applies: an *empty* value in the file
-    counts as unset (see `atrium.config.env_str`), so it does not
+    counts as unset (see `trovell.config.env_str`), so it does not
     shadow the default.
 
-    Validating this merged view is what stops `atrium doctor` from
+    Validating this merged view is what stops `trovell doctor` from
     reporting "missing key MAX_UPLOAD_BYTES" for a key that has a
     perfectly good default and simply isn't written down.
     """
@@ -480,7 +507,7 @@ def _validate(values: Dict[str, str]) -> List[str]:
             import rapidocr_onnxruntime  # noqa: F401
         except ImportError:
             problems.append(
-                "OCR_PROVIDER=rapidocr requires `pip install atrium-rag[ocr]`",
+                "OCR_PROVIDER=rapidocr requires `pip install trovell-rag[ocr]`",
             )
 
     if (effective.get("OCR_ENABLED") or "0").strip().lower() == "1" and effective.get("OCR_PROVIDER") == "tesseract":
@@ -488,7 +515,7 @@ def _validate(values: Dict[str, str]) -> List[str]:
             import pytesseract
         except ImportError:
             problems.append(
-                "OCR_PROVIDER=tesseract requires `pip install atrium-rag[ocr]` "
+                "OCR_PROVIDER=tesseract requires `pip install trovell-rag[ocr]` "
                 "(or set OCR_PROVIDER=rapidocr)",
             )
         else:
@@ -512,14 +539,14 @@ def _validate(values: Dict[str, str]) -> List[str]:
                 import sentence_transformers  # noqa: F401
             except ImportError:
                 problems.append(
-                    "RERANK_PROVIDER=bge requires `pip install atrium-rag[rerank]`",
+                    "RERANK_PROVIDER=bge requires `pip install trovell-rag[rerank]`",
                 )
         elif provider == "flashrank":
             try:
                 import flashrank  # noqa: F401
             except ImportError:
                 problems.append(
-                    "RERANK_PROVIDER=flashrank requires `pip install atrium-rag[flashrank]`",
+                    "RERANK_PROVIDER=flashrank requires `pip install trovell-rag[flashrank]`",
                 )
         elif provider == "cohere":
             if not effective.get("COHERE_API_KEY"):
@@ -544,7 +571,7 @@ def _probe_embedder(values: Dict[str, str]) -> Tuple[bool, str]:
     provider = (values.get("EMBED_PROVIDER", "http") or "http").strip().lower()
     if provider in ("fastembed", "local", "inprocess", "in-process"):
         try:
-            from atrium.local_embedder import FastEmbedEmbedder
+            from trovell.local_embedder import FastEmbedEmbedder
 
             ok, detail = FastEmbedEmbedder(
                 model=values.get("EMBED_MODEL", "BAAI/bge-small-en-v1.5")
@@ -579,9 +606,9 @@ def _probe_vector_db(values: Dict[str, str]) -> Tuple[bool, str]:
     dim = int(values.get("EMBED_DIM", "1024") or 1024)
     try:
         if backend in ("sqlite", "local", "file"):
-            from atrium.local_store import SqliteAdapter
+            from trovell.local_store import SqliteAdapter
 
-            path = values.get("LOCAL_DB_PATH", "atrium_local.db")
+            path = values.get("LOCAL_DB_PATH", "trovell_local.db")
             store = SqliteAdapter(path=path)
             # ensure_collection, not health: a store that holds
             # vectors of a different length is not healthy, and that is
@@ -622,14 +649,14 @@ def _probe_embedder_model(values: Dict[str, str]) -> Tuple[bool, str]:
     provider = (values.get("EMBED_PROVIDER", "http") or "http").strip().lower()
     model = values.get("EMBED_MODEL", "")
     if provider in ("fastembed", "local", "inprocess", "in-process"):
-        from atrium.local_embedder import SUGGESTED_MODELS
+        from trovell.local_embedder import SUGGESTED_MODELS
 
         if not model:
             return False, "EMBED_MODEL is empty"
         if model in SUGGESTED_MODELS:
             return True, f"{model} ({SUGGESTED_MODELS[model]}-d)"
         try:
-            from atrium.local_embedder import FastEmbedEmbedder
+            from trovell.local_embedder import FastEmbedEmbedder
 
             ok, detail = FastEmbedEmbedder(model=model).probe()
             return ok, detail
@@ -674,7 +701,7 @@ def _plain(text: str) -> str:
     """Text as rich should print it, not as it should be interpreted.
 
     A probe detail is plain text, but it can easily contain brackets —
-    `pip install "atrium-rag[ocr]"`, or a list of model names — and
+    `pip install "trovell-rag[ocr]"`, or a list of model names — and
     rich reads `[ocr]` as a style tag and silently drops it. The
     command the operator is meant to copy comes out wrong, and the
     one thing the message exists to say is the one thing it drops.
@@ -689,7 +716,7 @@ def _probe_ocr(values: Dict[str, str]) -> Tuple[bool, str]:
     if enabled not in ("1", "true", "yes", "on"):
         return True, "disabled"
     try:
-        from atrium.ocr_adapter import probe_ocr
+        from trovell.ocr_adapter import probe_ocr
 
         return probe_ocr(
             provider=values.get("OCR_PROVIDER", ""),
@@ -735,7 +762,7 @@ def init(
         help="Print the result as JSON.",
     ),
 ) -> None:
-    """Set Atrium up on this machine.
+    """Set Trovell up on this machine.
 
     Detects what is installed and running, proposes a vector store and
     an embedding provider, offers to fix what it can — each action
@@ -745,7 +772,7 @@ def init(
     Existing settings are kept: re-running never silently drops what
     you configured.
     """
-    from atrium.setup import run_wizard
+    from trovell.setup import run_wizard
 
     target = env_path(env)
     existing = read_env_file(target) if target.exists() else {}
@@ -786,7 +813,7 @@ def configure(
 ) -> None:
     """Set a single config key. Idempotent.
 
-    Works for every key atrium reads — the ones the wizard asks about
+    Works for every key trovell reads — the ones the wizard asks about
     and the runtime-managed ones (CORS_ALLOW_ORIGINS, VISION_*,
     WORKER_*, …) alike.
     """
@@ -817,7 +844,7 @@ def validate(
     """Validate the .env file. Exits non-zero on problems."""
     target = env_path(env)
     if not target.exists():
-        _err_console().print(f"[bad]{target} does not exist[/]; run `atrium init` first.")
+        _err_console().print(f"[bad]{target} does not exist[/]; run `trovell init` first.")
         raise typer.Exit(code=1)
     values = read_env_file(target)
     problems = _validate(values)
@@ -849,7 +876,7 @@ def doctor(
     target = env_path(env)
     if not target.exists():
         _err_console().print(
-            f"[bad]no .env found at {target}[/]; run `atrium init` first.",
+            f"[bad]no .env found at {target}[/]; run `trovell init` first.",
         )
         raise typer.Exit(code=1)
 
@@ -864,7 +891,7 @@ def doctor(
     table.add_column("k", style="key", no_wrap=True)
     table.add_column("v")
 
-    table.add_row("atrium", f"v{__version__}")
+    table.add_row("trovell", f"v{__version__}")
     table.add_row("python", sys.version.split()[0])
     table.add_row(".env", str(target))
     table.add_row("vector db", effective.get("VECTOR_DB", "?"))
@@ -872,7 +899,7 @@ def doctor(
     table.add_row("model", effective.get("EMBED_MODEL", "?"))
     api_key_state = "set" if effective.get("API_KEY") else "[warn]not set[/]"
     table.add_row("api key", api_key_state)
-    console.print(Panel(table, title="[bold accent]atrium doctor[/]", border_style="accent"))
+    console.print(Panel(table, title="[bold accent]trovell doctor[/]", border_style="accent"))
 
     if problems:
         _err_console().print("[bad]Configuration problems:[/]")
@@ -906,7 +933,7 @@ def doctor(
                 if "dim" in detail:
                     console.print(
                         "  [dim]the store holds vectors the model cannot use — "
-                        "start a new one (`atrium init`) and re-ingest[/]"
+                        "start a new one (`trovell init`) and re-ingest[/]"
                     )
                 elif label == "ocr":
                     console.print(
@@ -914,7 +941,7 @@ def doctor(
                         + _plain(
                             'OCR is enabled but the engine cannot be built, so '
                             'scanned pages will not be read — install the extra '
-                            '(`pip install "atrium-rag[ocr]"`) or set OCR_ENABLED=0'
+                            '(`pip install "trovell-rag[ocr]"`) or set OCR_ENABLED=0'
                         )
                         + "[/]"
                     )
@@ -923,9 +950,9 @@ def doctor(
     # cost grows with the corpus. Say so before the corpus gets big
     # enough for it to be felt.
     try:
-        from atrium.adapters import build_store
-        from atrium.config import env_str
-        from atrium.local_store import SqliteAdapter
+        from trovell.adapters import build_store
+        from trovell.config import env_str
+        from trovell.local_store import SqliteAdapter
 
         if (env_str("VECTOR_DB") or "sqlite").lower() in ("sqlite", "local", "file"):
             store = build_store()
@@ -946,7 +973,7 @@ def doctor(
     # Security posture notes — flag a permissive config before the
     # operator ships it. Warnings, not failures.
     try:
-        from atrium.security import diagnostics as security_diagnostics
+        from trovell.security import diagnostics as security_diagnostics
 
         notes = security_diagnostics()
         if notes:
@@ -984,7 +1011,7 @@ _SKIP_DIR_NAMES = {".git", ".venv", "venv", "__pycache__", "node_modules", ".myp
 def _walk_files(root: Path):
     """Every ingestable file under `root`, not following symlinked directories.
 
-    `Path.rglob` follows directory symlinks, so `atrium ingest ~/link`
+    `Path.rglob` follows directory symlinks, so `trovell ingest ~/link`
     could walk the entire filesystem when the link points at `/`. A
     symlinked *file* is still read — the operator named it — but a
     symlinked *directory* is not descended into, because that is how a
@@ -1036,7 +1063,7 @@ def _setup_failed(exc) -> None:
     sentence and a way out.
     """
     # The message and the hints are plain text — escaping them keeps a
-    # command like `pip install "atrium-rag[local]"` from being read
+    # command like `pip install "trovell-rag[local]"` from being read
     # as console markup and silently losing its brackets.
     from rich.markup import escape
 
@@ -1049,41 +1076,41 @@ def _setup_failed(exc) -> None:
 
 def _embed_or_fail(embedder, texts):
     """Embed, turning a setup problem into a sentence and a way out."""
-    from atrium.errors import AtriumSetupError
+    from trovell.errors import TrovellSetupError
 
     try:
         return embedder.embed(texts)
-    except AtriumSetupError as exc:
+    except TrovellSetupError as exc:
         _setup_failed(exc)
 
 
 def _build_runtime():
     """Construct the parser, embedder and vector DB from the resolved
-    configuration. Imported lazily so `atrium --help` stays fast.
+    configuration. Imported lazily so `trovell --help` stays fast.
 
     A setup problem — no embedding endpoint, a store that is not there
     — is reported as a sentence and a way out, never as a traceback.
     """
-    from atrium.errors import AtriumSetupError
+    from trovell.errors import TrovellSetupError
 
     try:
         return _build_runtime_inner()
-    except AtriumSetupError as exc:
+    except TrovellSetupError as exc:
         _setup_failed(exc)
 
 
 def _build_runtime_inner():
     """The construction itself; `_build_runtime` handles the failures."""
-    from atrium.adapters import build_store
-    from atrium.config import env_bool, env_float, env_str
-    from atrium.embedder_config import build_embedder
-    from atrium.errors import AtriumSetupError
-    from atrium.universal_parser import UniversalParser
-    from atrium.vision_adapters import OllamaVisionAdapter
+    from trovell.adapters import build_store
+    from trovell.config import env_bool, env_float, env_str
+    from trovell.embedder_config import build_embedder
+    from trovell.errors import TrovellSetupError
+    from trovell.universal_parser import UniversalParser
+    from trovell.vision_adapters import OllamaVisionAdapter
 
     try:
         embedder = build_embedder()
-    except AtriumSetupError as exc:
+    except TrovellSetupError as exc:
         _setup_failed(exc)
 
     vision = None
@@ -1098,7 +1125,7 @@ def _build_runtime_inner():
     ocr = None
     if env_bool("OCR_ENABLED"):
         try:
-            from atrium.ocr_adapter import build_ocr_adapter
+            from trovell.ocr_adapter import build_ocr_adapter
 
             ocr = build_ocr_adapter(
                 lang=env_str("OCR_LANG"),
@@ -1115,10 +1142,10 @@ def _build_runtime_inner():
     # A store that is not there is a setup problem, and this is the
     # moment to say so — before a document has been parsed and embedded.
     if not db.health():
-        from atrium.errors import AtriumSetupError
+        from trovell.errors import TrovellSetupError
 
         if backend == "qdrant":
-            raise AtriumSetupError(
+            raise TrovellSetupError(
                 f"Qdrant is not reachable at {env_str('QDRANT_HOST')}:"
                 f"{env_str('QDRANT_PORT')}.",
                 hints=(
@@ -1128,7 +1155,7 @@ def _build_runtime_inner():
                 ),
             )
         if backend == "pgvector":
-            raise AtriumSetupError(
+            raise TrovellSetupError(
                 "The Postgres server is not reachable.",
                 hints=(
                     "Start Postgres, or point PG_CONN at it",
@@ -1142,10 +1169,10 @@ def _detect_mime(file_bytes: bytes, filename: str) -> str:
     """Detect the MIME type. Uses the same four-tier fallback as the
     HTTP service so the CLI and the server agree on what a file is.
 
-    Imported from `atrium.mime` rather than `atrium.main`: the CLI
+    Imported from `trovell.mime` rather than `trovell.main`: the CLI
     never serves a request, and importing FastAPI to sniff a file
     would add ~220 ms to every CLI invocation."""
-    from atrium.mime import detect_mime
+    from trovell.mime import detect_mime
 
     return detect_mime(file_bytes, filename)
 
@@ -1172,7 +1199,7 @@ def ingest(
 ) -> None:
     """Parse, chunk, embed and store documents in the vector store."""
     _brand("ingest")
-    from atrium.pipeline import describe_skipped, format_skipped, ingest_document
+    from trovell.pipeline import describe_skipped, format_skipped, ingest_document
 
     _quiet_logs(verbose)
 
@@ -1229,7 +1256,7 @@ def ingest(
                     result.skipped_reasons,
                 ))
             except Exception as exc:
-                from atrium.errors import NoReadableContentError
+                from trovell.errors import NoReadableContentError
 
                 if isinstance(exc, NoReadableContentError):
                     failures.append((path.name, str(exc)))
@@ -1283,21 +1310,21 @@ def search(
 
     _quiet_logs(verbose)
 
-    from atrium.config import env_int
-    from atrium.retrieval import retrieve_and_rerank
+    from trovell.config import env_int
+    from trovell.retrieval import retrieve_and_rerank
 
     k = top_k if top_k is not None else env_int("DEFAULT_TOP_K")
     _, embedder, db = _build_runtime()
 
     reranker = None
     if rerank:
-        from atrium.rerank_adapter import get_cached_reranker
+        from trovell.rerank_adapter import get_cached_reranker
 
         reranker = get_cached_reranker()
         if reranker is None:
             _err_console().print(
                 "[warn]reranker unavailable — falling back to vector ranking. "
-                "Install `atrium-rag[rerank]` or set RERANK_ENABLED=1.[/]",
+                "Install `trovell-rag[rerank]` or set RERANK_ENABLED=1.[/]",
             )
 
     with space_status(console, "[accent]Ingesting…[/]"):
@@ -1312,7 +1339,7 @@ def search(
 
     if not hits:
         console.print("[warn]No results.[/] Have you ingested anything yet?")
-        console.print("[dim]Try:[/] atrium ingest ./docs/")
+        console.print("[dim]Try:[/] trovell ingest ./docs/")
         return
 
     table = Table(header_style="bold cyan", show_lines=False)
@@ -1354,7 +1381,7 @@ def reingest(
     """
     import json
 
-    from atrium.pipeline import ingest_document
+    from trovell.pipeline import ingest_document
 
     _quiet_logs(verbose)
 
@@ -1416,8 +1443,8 @@ def demo(
     Ingests one document into the configured vector store and searches
     it back. This is the "does the whole thing actually work?" command.
     """
-    from atrium.errors import AtriumSetupError
-    from atrium.pipeline import ingest_document
+    from trovell.errors import TrovellSetupError
+    from trovell.pipeline import ingest_document
 
     _quiet_logs(verbose)
 
@@ -1430,7 +1457,7 @@ def demo(
         filename = sample.name
     else:
         raw = _DEMO_DOCUMENT.encode("utf-8")
-        filename = "atrium-demo.md"
+        filename = "trovell-demo.md"
 
     _brand("demo — ingesting one document, then searching it back")
 
@@ -1445,7 +1472,7 @@ def demo(
     try:
         with console.status("[accent]Ingesting…[/]"):
             result = ingest_document(
-                doc_id="atrium-demo",
+                doc_id="trovell-demo",
                 file_bytes=raw,
                 filename=filename,
                 mime_type=mime,
@@ -1453,27 +1480,27 @@ def demo(
                 embedder=embedder,
                 db=db,
             )
-    except AtriumSetupError as exc:
+    except TrovellSetupError as exc:
         _setup_failed(exc)
     console.print(
         f"[ok]Ingested[/] {filename}: {result.elements_parsed} elements → "
         f"{result.chunks_written} chunks",
     )
     if result.skipped_elements:
-        from atrium.pipeline import describe_skipped, format_skipped
+        from trovell.pipeline import describe_skipped, format_skipped
 
         console.print(
             f"  [warn]-[/] {describe_skipped(result.skipped_reasons)} "
             f"({format_skipped(result.skipped_reasons)}) — not indexed",
         )
 
-    from atrium.retrieval import retrieve_and_rerank
+    from trovell.retrieval import retrieve_and_rerank
 
     try:
         with console.status("[accent]Searching…[/]"):
             vector = embedder.embed([query])[0]
             hits = retrieve_and_rerank(db, vector, query, 3)
-    except AtriumSetupError as exc:
+    except TrovellSetupError as exc:
         _setup_failed(exc)
 
     if not hits:
@@ -1504,7 +1531,7 @@ def serve(
     host: Optional[str] = typer.Option(
         None,
         "--host",
-        help="Bind address. Defaults to ATRIUM_BIND, which is 127.0.0.1 — "
+        help="Bind address. Defaults to TROVELL_BIND, which is 127.0.0.1 — "
              "pass 0.0.0.0 to serve beyond this machine on purpose.",
     ),
     port: int = typer.Option(8000, "--port", help="Bind port"),
@@ -1513,12 +1540,12 @@ def serve(
     """Run the FastAPI server with uvicorn. Reads .env from the cwd."""
     import uvicorn
 
-    from atrium.config import env_str
+    from trovell.config import env_str
 
     # Loopback unless the operator says otherwise. A fresh install used
     # to bind 0.0.0.0 with no API key, which put an open ingest
     # endpoint on the network for anyone who ran one command.
-    bind = host or env_str("ATRIUM_BIND") or "127.0.0.1"
+    bind = host or env_str("TROVELL_BIND") or "127.0.0.1"
     _brand(f"serving on {bind}:{port}")
 
     if not _is_loopback(bind) and not env_str("API_KEY"):
@@ -1527,11 +1554,11 @@ def serve(
             "endpoint, including /ingest, is open to the network.[/]",
         )
 
-    # `atrium` loads `.env` into the environment at import time, so
+    # `trovell` loads `.env` into the environment at import time, so
     # there is nothing to copy here — the FastAPI service sees exactly
     # the same values the CLI does.
     uvicorn.run(
-        "atrium.main:app",
+        "trovell.main:app",
         host=bind,
         port=port,
         reload=reload,
@@ -1541,8 +1568,8 @@ def serve(
 
 @app.command()
 def version() -> None:
-    """Print the atrium version."""
-    console.print(f"atrium {__version__}")
+    """Print the trovell version."""
+    console.print(f"trovell {__version__}")
 
 
 _DEMO_DOCUMENT = """\

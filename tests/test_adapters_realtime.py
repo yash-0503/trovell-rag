@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from atrium.adapters import PgVectorAdapter, QdrantAdapter
+from trovell.adapters import PgVectorAdapter, QdrantAdapter
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -91,7 +91,7 @@ def _make_pg_adapter():
 
 class TestQdrantClientApiRename:
     """qdrant-client renamed `search()` to `query_points()` in 1.10 and
-    removed the old name in 1.20. `pip install atrium-rag` resolves the
+    removed the old name in 1.20. `pip install trovell-rag` resolves the
     dependency to the newest release, so the adapter has to speak the
     installed client's dialect — and a version that only has the old
     method still has to work.

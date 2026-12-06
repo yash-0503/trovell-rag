@@ -18,7 +18,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
-from atrium.universal_parser import UniversalParser
+from trovell.universal_parser import UniversalParser
 
 # These tests are designed to run without a live Ollama/Qdrant. We mock
 # the heavy lifting via monkeypatching the module-level singletons that
@@ -29,13 +29,13 @@ from atrium.universal_parser import UniversalParser
 def app_with_mocks(monkeypatch):
     """Build a FastAPI app instance with parser/embedder/db replaced by
     stubs. Avoids importing app.main directly (which calls Ollama)."""
-    from atrium.main import app
+    from trovell.main import app
 
     fake_parser = MagicMock()
     # A parser that returns an element, so the ingest succeeds. A parser
     # that returns nothing is a failed ingest — and a failed ingest is a
     # 4xx, which is what the resilience tests assert.
-    from atrium.universal_parser import ParsedElement
+    from trovell.universal_parser import ParsedElement
 
     fake_parser.parse.return_value = [
         ParsedElement(type="paragraph", text="A paragraph of text.", page=1),
@@ -50,14 +50,14 @@ def app_with_mocks(monkeypatch):
     fake_db.ensure_collection.return_value = None
     fake_db.upsert.return_value = None
 
-    monkeypatch.setattr("atrium.main.parser", fake_parser)
-    monkeypatch.setattr("atrium.main.embedder", fake_embedder)
-    monkeypatch.setattr("atrium.main.db", fake_db)
+    monkeypatch.setattr("trovell.main.parser", fake_parser)
+    monkeypatch.setattr("trovell.main.embedder", fake_embedder)
+    monkeypatch.setattr("trovell.main.db", fake_db)
 
     # Replace JobStore with a fresh in-memory one so tests don't share state.
-    from atrium.job_store import JobStore
+    from trovell.job_store import JobStore
     fresh_store = JobStore(db_path=":memory:")
-    monkeypatch.setattr("atrium.main.job_store", fresh_store)
+    monkeypatch.setattr("trovell.main.job_store", fresh_store)
 
     return app, fake_parser, fake_embedder, fake_db
 

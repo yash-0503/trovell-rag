@@ -22,8 +22,8 @@ import tracemalloc
 
 import pytest
 
-from atrium.pdf_backend import get_backend
-from atrium.universal_parser import UniversalParser
+from trovell.pdf_backend import get_backend
+from trovell.universal_parser import UniversalParser
 
 # ---------------------------------------------------------------------------
 # A minimal PDF, built here so the test needs no fixture

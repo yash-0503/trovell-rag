@@ -42,7 +42,7 @@ Caveats (be honest):
     set LAYOUT_ENABLED=0 and rely on the existing vision path
     instead — full-page vision models handle layout natively.
 
-Install: `pip install "atrium-rag[ocr]"`. Pure pip install, no system
+Install: `pip install "trovell-rag[ocr]"`. Pure pip install, no system
 binary. ~50 MB model auto-downloaded to ~/.rapidocr on first call.
 """
 
@@ -138,7 +138,7 @@ class RapidOCRLayoutAdapter:
         except ImportError as exc:
             raise RuntimeError(
                 "rapidocr-onnxruntime is required. Install with: "
-                "pip install \"atrium-rag[ocr]\""
+                "pip install \"trovell-rag[ocr]\""
             ) from exc
         self._engine = RapidOCR()
         self.lang = lang

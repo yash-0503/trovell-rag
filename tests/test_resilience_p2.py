@@ -24,14 +24,14 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
-from atrium.job_store import JobStore
-from atrium.universal_parser import ParsedElement
+from trovell.job_store import JobStore
+from trovell.universal_parser import ParsedElement
 
 
 @pytest.fixture
 def app_with_mocks(monkeypatch):
-    from atrium.job_store import JobStore as Store
-    from atrium.main import app
+    from trovell.job_store import JobStore as Store
+    from trovell.main import app
 
     parser = MagicMock()
     parser.parse.return_value = [
@@ -51,10 +51,10 @@ def app_with_mocks(monkeypatch):
     db.replace_chunks.return_value = None
     db.count_chunks.return_value = 42
 
-    monkeypatch.setattr("atrium.main.parser", parser)
-    monkeypatch.setattr("atrium.main.embedder", embedder)
-    monkeypatch.setattr("atrium.main.db", db)
-    monkeypatch.setattr("atrium.main.job_store", Store(db_path=":memory:"))
+    monkeypatch.setattr("trovell.main.parser", parser)
+    monkeypatch.setattr("trovell.main.embedder", embedder)
+    monkeypatch.setattr("trovell.main.db", db)
+    monkeypatch.setattr("trovell.main.job_store", Store(db_path=":memory:"))
     return app, parser, embedder, db
 
 
@@ -71,15 +71,15 @@ def test_the_store_is_closed_when_the_service_stops(app_with_mocks):
 
 
 def test_every_store_can_be_closed():
-    from atrium.adapters import PgVectorAdapter, QdrantAdapter
-    from atrium.local_store import SqliteAdapter
+    from trovell.adapters import PgVectorAdapter, QdrantAdapter
+    from trovell.local_store import SqliteAdapter
 
     for cls in (SqliteAdapter, QdrantAdapter, PgVectorAdapter):
         assert callable(getattr(cls, "close", None)), f"{cls.__name__} cannot be closed"
 
 
 def test_closing_the_local_store_closes_its_connection(tmp_path):
-    from atrium.local_store import SqliteAdapter
+    from trovell.local_store import SqliteAdapter
 
     store = SqliteAdapter(path=str(tmp_path / "a.db"))
     store.ensure_collection("documents", 8)
@@ -95,7 +95,7 @@ def test_closing_the_local_store_closes_its_connection(tmp_path):
 
 
 def test_the_unused_path_traversal_guard_is_gone():
-    import atrium.security as security
+    import trovell.security as security
 
     assert not hasattr(security, "safe_resolve"), (
         "safe_resolve is still there, still unused, and still claims to "
@@ -147,29 +147,29 @@ def test_the_stale_claim_scan_has_an_index(tmp_path):
 
 
 def test_an_unparseable_setting_warns_once_and_falls_back(monkeypatch, caplog):
-    from atrium import config
+    from trovell import config
 
-    monkeypatch.setenv("ATRIUM_TEST_INT", "12x")
+    monkeypatch.setenv("TROVELL_TEST_INT", "12x")
     monkeypatch.setattr(config, "_WARNED_UNPARSEABLE", set())
     with caplog.at_level(logging.WARNING, logger="ingest.config"):
-        assert config.env_int("ATRIUM_TEST_INT", 5) == 5
-        assert config.env_int("ATRIUM_TEST_INT", 5) == 5
+        assert config.env_int("TROVELL_TEST_INT", 5) == 5
+        assert config.env_int("TROVELL_TEST_INT", 5) == 5
     warnings = [
         record for record in caplog.records
-        if "ATRIUM_TEST_INT" in record.getMessage()
+        if "TROVELL_TEST_INT" in record.getMessage()
     ]
     assert len(warnings) == 1, "the warning should be issued once, not per read"
     assert "12x" in warnings[0].getMessage()
 
 
 def test_an_unparseable_float_warns(monkeypatch, caplog):
-    from atrium import config
+    from trovell import config
 
-    monkeypatch.setenv("ATRIUM_TEST_FLOAT", "1.5x")
+    monkeypatch.setenv("TROVELL_TEST_FLOAT", "1.5x")
     monkeypatch.setattr(config, "_WARNED_UNPARSEABLE", set())
     with caplog.at_level(logging.WARNING, logger="ingest.config"):
-        assert config.env_float("ATRIUM_TEST_FLOAT", 2.5) == 2.5
-    assert any("ATRIUM_TEST_FLOAT" in r.getMessage() for r in caplog.records)
+        assert config.env_float("TROVELL_TEST_FLOAT", 2.5) == 2.5
+    assert any("TROVELL_TEST_FLOAT" in r.getMessage() for r in caplog.records)
 
 
 # ---------------------------------------------------------------------------
@@ -178,7 +178,7 @@ def test_an_unparseable_float_warns(monkeypatch, caplog):
 
 
 def test_the_lab_caps_the_chunks_of_one_session(app_with_mocks, monkeypatch):
-    import atrium.main as main_module
+    import trovell.main as main_module
 
     monkeypatch.setenv("MAX_LAB_CHUNKS_PER_SESSION", "2")
     main_module._retrieval_lab_sessions.clear()
@@ -202,12 +202,12 @@ def test_the_lab_caps_the_chunks_of_one_session(app_with_mocks, monkeypatch):
 
 
 def test_the_lab_evicts_sessions_over_the_total_cap(monkeypatch):
-    import atrium.main as main_module
+    import trovell.main as main_module
 
     monkeypatch.setenv("MAX_LAB_TOTAL_CHUNKS", "10")
     main_module._retrieval_lab_sessions.clear()
 
-    from atrium.main import _retrieval_lab_put, _RetrievalLabSession
+    from trovell.main import _retrieval_lab_put, _RetrievalLabSession
 
     def make(session_id: str, chunks: int):
         return _RetrievalLabSession(
@@ -292,24 +292,24 @@ def test_a_search_reports_the_corpus_size(app_with_mocks):
 
 
 def test_the_local_model_dimension_is_pinned():
-    from atrium.local_embedder import DEFAULT_LOCAL_MODEL, SUGGESTED_MODELS
+    from trovell.local_embedder import DEFAULT_LOCAL_MODEL, SUGGESTED_MODELS
 
     assert DEFAULT_LOCAL_MODEL in SUGGESTED_MODELS
     assert SUGGESTED_MODELS[DEFAULT_LOCAL_MODEL] == 384
 
 
 def test_a_local_model_of_the_wrong_width_is_refused():
-    from atrium.errors import AtriumSetupError
-    from atrium.local_embedder import FastEmbedEmbedder
+    from trovell.errors import TrovellSetupError
+    from trovell.local_embedder import FastEmbedEmbedder
 
     embedder = FastEmbedEmbedder(model="BAAI/bge-small-en-v1.5", dim=384)
-    with pytest.raises(AtriumSetupError) as excinfo:
+    with pytest.raises(TrovellSetupError) as excinfo:
         embedder._check_dimension([[0.1] * 768])
     assert "384" in str(excinfo.value)
 
 
 def test_a_local_model_of_the_right_width_is_accepted():
-    from atrium.local_embedder import FastEmbedEmbedder
+    from trovell.local_embedder import FastEmbedEmbedder
 
     embedder = FastEmbedEmbedder(model="BAAI/bge-small-en-v1.5", dim=384)
     embedder._check_dimension([[0.1] * 384])
@@ -321,7 +321,7 @@ def test_a_local_model_of_the_right_width_is_accepted():
 
 
 def test_the_walk_does_not_follow_a_symlinked_directory(tmp_path):
-    from atrium.cli import _walk_files
+    from trovell.cli import _walk_files
 
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -338,7 +338,7 @@ def test_the_walk_does_not_follow_a_symlinked_directory(tmp_path):
 
 
 def test_the_walk_still_reads_a_symlinked_file(tmp_path):
-    from atrium.cli import _walk_files
+    from trovell.cli import _walk_files
 
     target = tmp_path / "elsewhere.pdf"
     target.write_bytes(b"%PDF-1.4")
@@ -351,7 +351,7 @@ def test_the_walk_still_reads_a_symlinked_file(tmp_path):
 
 
 def test_the_walk_skips_the_hidden_and_the_ignored(tmp_path):
-    from atrium.cli import _walk_files
+    from trovell.cli import _walk_files
 
     tree = tmp_path / "tree"
     tree.mkdir()

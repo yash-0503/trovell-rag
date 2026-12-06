@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import pytest
 
-from atrium.smart_chunker import ChunkConfig, ChunkConfigValidationError
+from trovell.smart_chunker import ChunkConfig, ChunkConfigValidationError
 
 
 class TestChunkConfigFromDictRejectsUnknownKeys:

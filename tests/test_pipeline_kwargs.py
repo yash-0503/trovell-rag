@@ -25,7 +25,7 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 from unittest.mock import MagicMock, patch
 
-from atrium.pipeline import run_ingestion
+from trovell.pipeline import run_ingestion
 
 
 def _stub_parser() -> MagicMock:
@@ -77,7 +77,7 @@ def _invoke(
         captured["config"] = config
         return []  # empty list → run_ingestion completes with 0 chunks
 
-    with patch("atrium.pipeline.chunk_with_mode", side_effect=fake_chunk_with_mode):
+    with patch("trovell.pipeline.chunk_with_mode", side_effect=fake_chunk_with_mode):
         kwargs: Dict[str, Any] = {}
         if chunking_mode is not None:
             kwargs["chunking_mode"] = chunking_mode
@@ -125,7 +125,7 @@ def test_run_ingestion_forwards_only_mode_defaulting_config():
 def test_run_ingestion_forwards_only_config_defaulting_mode():
     """Caller can pass chunking_config without chunking_mode. mode
     must default to the production default."""
-    from atrium.smart_chunker import DEFAULT_CHUNKING_MODE
+    from trovell.smart_chunker import DEFAULT_CHUNKING_MODE
 
     captured = _invoke(chunking_config={"max_chunk_chars": 999})
     assert captured["mode"] == DEFAULT_CHUNKING_MODE
@@ -154,7 +154,7 @@ def test_run_ingestion_defaults_to_the_default_mode_and_none_when_no_kwargs():
     This test passes both before and after the fix; it guards against
     an accidental default change in a future edit.
     """
-    from atrium.smart_chunker import DEFAULT_CHUNKING_MODE
+    from trovell.smart_chunker import DEFAULT_CHUNKING_MODE
 
     captured = _invoke()
     assert captured["mode"] == DEFAULT_CHUNKING_MODE

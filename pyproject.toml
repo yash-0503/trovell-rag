@@ -4,26 +4,25 @@ build-backend = "setuptools.build_meta"
 
 [project]
 # Distribution name on PyPI. The *import* package and the console
-# script are both still `atrium` — only the PyPI project name differs.
+# script are both `trovell` — only the PyPI project name differs.
 #
-# Why: "atrium" is taken on PyPI (an unrelated "MX API" package, v2.11.7
-# with 18 releases as of 2026-10-22). Publishing under it is
-# impossible, and `pip install atrium` in the wild installs somebody
-# else's package. `atrium-rag` was free at the time of writing and
-# says what the thing does. If you fork this, pick your own name —
-# the import path and CLI name are independent of it.
-name = "atrium-rag"
+# Why: `trovell-rag` and `trovell` were both free on PyPI when this
+# was written, but `trovell-rag` says what the thing does and keeps
+# the short name free for anything else you publish. If you fork this,
+# pick your own name — the import path and CLI name are independent
+# of it.
+name = "trovell-rag"
 version = "0.1.0"
-description = "Atrium — universal RAG ingestion: parse, chunk, embed, and retrieve across PDF, Office, HTML, and Markdown. The gathering hall for your documents."
+description = "Trovell — universal RAG ingestion: parse, chunk, embed, and retrieve across PDF, Office, HTML, and Markdown."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [
-    { name = "Atrium contributors" },
+    { name = "Trovell contributors" },
 ]
 keywords = [
-    "atrium",
+    "trovell",
     "rag",
     "retrieval-augmented-generation",
     "ingestion",
@@ -69,7 +68,7 @@ dependencies = [
     "openpyxl>=3.1.0",
     "beautifulsoup4>=4.12.0",
     "typer>=0.12.0",
-    # click is imported directly by atrium/cli.py (click.Choice, click.BOOL).
+    # click is imported directly by trovell/cli.py (click.Choice, click.BOOL).
     # typer 0.26+ no longer pins click as a hard dep — declare it here.
     "click>=8.0",
     "tenacity>=9.0.0",
@@ -98,10 +97,10 @@ dependencies = [
 #
 # The weights are downloaded on first use and cached — a model is tens
 # of megabytes and belongs on the machine, not in a wheel. With this
-# installed, `atrium init` can set up a working product with nothing
+# installed, `trovell init` can set up a working product with nothing
 # else running.
 #
-#     pip install "atrium-rag[local]"
+#     pip install "trovell-rag[local]"
 #
 # The default model is BAAI/bge-small-en-v1.5 (384 dimensions).
 local = [
@@ -112,7 +111,7 @@ local = [
 # local Ollama stay slim.
 vision = [
     # No extra deps today — the adapter talks to Ollama via httpx.
-    # The extra exists so `pip install atrium[vision]` is the
+    # The extra exists so `pip install trovell[vision]` is the
     # documented install path for image-aware setups.
 ]
 
@@ -136,10 +135,10 @@ rerank = [
 # backend — pdfminer.six is pure Python — but it carries a copyleft
 # obligation, so it is opt-in rather than a dependency:
 #
-#     pip install "atrium-rag[fast-pdf]"
-#     ATRIUM_PDF_BACKEND=pymupdf
+#     pip install "trovell-rag[fast-pdf]"
+#     TROVELL_PDF_BACKEND=pymupdf
 #
-# Atrium itself is MIT and stays MIT either way. What the AGPL covers
+# Trovell itself is MIT and stays MIT either way. What the AGPL covers
 # is PyMuPDF, which you are choosing to install.
 fast-pdf = [
     "pymupdf>=1.24.0",
@@ -177,22 +176,25 @@ dev = [
 [project.urls]
 # PyPI renders these as the "Homepage", "Documentation" and "Issues"
 # links on the project page.
-Homepage = "https://github.com/yash-0503/atrium-rag"
-Documentation = "https://github.com/yash-0503/atrium-rag/blob/main/README.md"
-Issues = "https://github.com/yash-0503/atrium-rag/issues"
+Homepage = "https://github.com/yash-0503/trovell-rag"
+Documentation = "https://github.com/yash-0503/trovell-rag/blob/main/README.md"
+Issues = "https://github.com/yash-0503/trovell-rag/issues"
 
 [project.scripts]
-# `atrium` — primary CLI entry point. Subcommands: init,
+# `trovell` — primary CLI entry point. Subcommands: init,
 # configure, validate, doctor, serve, ingest, retrieve.
-atrium = "atrium.cli:app"
+trovell = "trovell.cli:app"
+# `atrium` — back-compat alias for one release, so existing scripts and
+# CI jobs using the old name keep working. Remove in the next release.
+atrium = "trovell.cli:app"
 
 [tool.setuptools]
-packages = ["atrium"]
+packages = ["trovell"]
 
 [tool.setuptools.package-data]
 # Non-Python assets that ship inside the wheel. Pulled in by
 # MANIFEST.in too; both keep the wheel self-contained.
-atrium = ["py.typed"]
+trovell = ["py.typed"]
 
 [tool.ruff]
 line-length = 100
@@ -222,7 +224,7 @@ ignore = [
     # is a semantic change, not a lint fix.
     "B905",
     # Module-level imports that are not at the top of the file: the
-    # lazy-import placement (and the `from atrium.mime import ...`
+    # lazy-import placement (and the `from trovell.mime import ...`
     # block in main.py) is deliberate.
     "E402",
 ]

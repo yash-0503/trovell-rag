@@ -34,7 +34,7 @@ from typing import Any
 
 import pytest
 
-from atrium.pdf_backend import (
+from trovell.pdf_backend import (
     MAX_RENDER_EDGE_PX,
     MAX_RENDER_PIXELS,
     get_backend,
@@ -183,7 +183,7 @@ class TestTheRasterIsBounded:
         script = textwrap.dedent(f"""
             import resource, sys
             sys.path.insert(0, {os.getcwd()!r})
-            from atrium.pdf_backend import get_backend
+            from trovell.pdf_backend import get_backend
             from tests.test_pdf_render_bomb import _make_pdf
 
             backend = get_backend()
@@ -261,7 +261,7 @@ def _backend(name: str):
         pytest.importorskip(
             "fitz", reason="the optional `pymupdf` extra is not installed"
         )
-    from atrium.pdf_backend import get_backend
+    from trovell.pdf_backend import get_backend
 
     return get_backend(name)
 
@@ -469,7 +469,7 @@ class TestTheParserDoesNotRenderWhatItCannotUse:
     """
 
     def test_no_render_without_an_adapter(self):
-        import atrium.pdf_backend as pb
+        import trovell.pdf_backend as pb
 
         calls: list[int] = []
         original = pb.PdfPage.render_png
@@ -480,7 +480,7 @@ class TestTheParserDoesNotRenderWhatItCannotUse:
 
         pb.PdfPage.render_png = spy
         try:
-            from atrium.universal_parser import UniversalParser
+            from trovell.universal_parser import UniversalParser
 
             parser = UniversalParser()
             # No text, so the page is treated as a scan — the page
@@ -498,7 +498,7 @@ class TestTheParserDoesNotRenderWhatItCannotUse:
 
     def test_a_page_too_large_to_render_is_skipped_and_counted(self):
         """A poster-sized page is reported, not rendered into noise."""
-        from atrium.universal_parser import UniversalParser
+        from trovell.universal_parser import UniversalParser
 
         parser = UniversalParser()
         # No text, so the page is treated as a scan — the page that
@@ -527,7 +527,7 @@ class TestTheImageRenderIsDeferred:
     """
 
     def test_a_scanned_page_is_not_rendered_for_its_images(self):
-        import atrium.pdf_backend as pb
+        import trovell.pdf_backend as pb
 
         renders: list[Any] = []
         original = pb.PdfPlumberBackend._images
@@ -538,7 +538,7 @@ class TestTheImageRenderIsDeferred:
 
         pb.PdfPlumberBackend._images = spy
         try:
-            from atrium.universal_parser import UniversalParser
+            from trovell.universal_parser import UniversalParser
 
             parser = UniversalParser()
             # A scanned page: no text, and an embedded image, so the

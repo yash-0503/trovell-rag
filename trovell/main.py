@@ -16,14 +16,14 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 # Import the existing embedder and DB adapters
-from atrium.adapters import build_store
-from atrium.config import data_path, env_bool, env_float, env_int, env_str
-from atrium.corpus_index import CorpusBm25Index
-from atrium.embedder_config import build_embedder, default_base_url
-from atrium.errors import AtriumSetupError
-from atrium.job_store import JobStore
-from atrium.pipeline import format_skipped, run_ingestion
-from atrium.security import (
+from trovell.adapters import build_store
+from trovell.config import data_path, env_bool, env_float, env_int, env_str
+from trovell.corpus_index import CorpusBm25Index
+from trovell.embedder_config import build_embedder, default_base_url
+from trovell.errors import TrovellSetupError
+from trovell.job_store import JobStore
+from trovell.pipeline import format_skipped, run_ingestion
+from trovell.security import (
     check_content_length,
     check_mime,
     check_payload_size,
@@ -32,15 +32,15 @@ from atrium.security import (
     redacted_traceback,
     require_api_key_if_configured,
 )
-from atrium.smart_chunker import DEFAULT_CHUNKING_MODE
-from atrium.universal_parser import UniversalParser
+from trovell.smart_chunker import DEFAULT_CHUNKING_MODE
+from trovell.universal_parser import UniversalParser
 
 # Import the new modules
-from atrium.vision_adapters import OllamaVisionAdapter
+from trovell.vision_adapters import OllamaVisionAdapter
 
 # numpy is only needed by the /retrieval_lab endpoints (they do their own
 # cosine math on an in-memory matrix). Importing it eagerly costs ~40 ms
-# of cold start for every `atrium serve` / `atrium ingest` that never
+# of cold start for every `trovell serve` / `trovell ingest` that never
 # touches the lab, so it is deferred to the handlers that use it and the
 # one dataclass annotation is a forward reference.
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -53,11 +53,11 @@ logging.basicConfig(
 )
 log = logging.getLogger("ingest.main")
 
-# MIME detection lives in `atrium.mime` — a leaf module with no web
+# MIME detection lives in `trovell.mime` — a leaf module with no web
 # framework in it, so the CLI can sniff a file without importing
 # FastAPI. The private aliases below keep the historical
-# `atrium.main._detect_mime` / `_match_signature` surface working.
-from atrium.mime import (  # noqa: E402
+# `trovell.main._detect_mime` / `_match_signature` surface working.
+from trovell.mime import (  # noqa: E402
     EXT_TO_MIME as _EXT_TO_MIME,
     SIGNATURES as _SIGNATURES,
     detect_mime as _detect_mime,
@@ -68,8 +68,8 @@ from atrium.mime import (  # noqa: E402
 )
 
 # These names are re-exported for backward compatibility: the private
-# `atrium.main._detect_mime` / `_match_signature` surface predates the
-# atrium.mime module, and tests import them from here.
+# `trovell.main._detect_mime` / `_match_signature` surface predates the
+# trovell.mime module, and tests import them from here.
 _REEXPORTED_FOR_COMPAT = (
     _EXT_TO_MIME, _SIGNATURES, _looks_like_text, _mime_from_extension,
 )
@@ -87,7 +87,7 @@ def _upload_filename(file: UploadFile) -> str:
     return name or "upload.bin"
 
 
-app = FastAPI(title="Atrium")
+app = FastAPI(title="Trovell")
 job_store = JobStore(db_path=str(data_path("JOB_DB_PATH", "jobs.db")))
 # Per-doc concurrency cap for batch ingest. BackgroundTasks fires one
 # task per file and would otherwise allow unbounded parallelism, which
@@ -101,9 +101,9 @@ DB_TYPE = env_str("VECTOR_DB")
 # The vector-DB adapter is built on first use rather than at import
 # time. `qdrant_client` costs ~290 ms to import and `psycopg_pool`
 # ~65 ms, and the PgVector pool opens real connections when it is
-# constructed — so a process that imports `atrium.main` but never
-# talks to the vector store (the test suite, `atrium doctor`,
-# `atrium demo`) should not pay for either. The adapter is cached, so
+# constructed — so a process that imports `trovell.main` but never
+# talks to the vector store (the test suite, `trovell doctor`,
+# `trovell demo`) should not pay for either. The adapter is cached, so
 # the cost is paid exactly once, on the first request that needs it.
 _db: Optional[Any] = None
 
@@ -132,7 +132,7 @@ def _ingest_failure(exc: Exception) -> HTTPException:
     * 500 — anything else. The message is redacted, so an internal
       path never reaches the client; the full traceback is in the log.
     """
-    if isinstance(exc, AtriumSetupError):
+    if isinstance(exc, TrovellSetupError):
         return HTTPException(503, _explain(exc))
     if isinstance(exc, ValueError):
         # A parse failure: the message is written for the person who
@@ -183,7 +183,7 @@ def _store_unreachable_message(exc: Exception) -> str:
         detail = f"The local store could not be opened: {exc}"
         hints = (
             "Check that LOCAL_DB_PATH is writable",
-            "Or pick another store: `atrium init`",
+            "Or pick another store: `trovell init`",
         )
     return "\n".join([detail, "", *(f"  {hint}" for hint in hints)])
 
@@ -200,7 +200,7 @@ def _get_db():
     """Return the vector-DB adapter to use.
 
     A module-level `db` attribute wins if one is present — tests
-    replace it wholesale with `monkeypatch.setattr("atrium.main.db",
+    replace it wholesale with `monkeypatch.setattr("trovell.main.db",
     fake)`, and that replacement must be what the handlers talk to.
     Otherwise the lazily-built adapter is returned.
     """
@@ -212,7 +212,7 @@ def _get_db():
 
 # The lexical (BM25) index over the corpus, for the hybrid search
 # path. It is a cache over the corpus, rebuilt when the corpus
-# changes; see `atrium.corpus_index` for the rules. Held per store
+# changes; see `trovell.corpus_index` for the rules. Held per store
 # adapter, because the index is built from one store's chunks.
 _bm25_indexes: dict = {}
 _bm25_indexes_guard = threading.Lock()
@@ -252,7 +252,7 @@ def _invalidate_bm25_index() -> None:
 def __getattr__(name: str):
     """Module-level lazy attribute (PEP 562).
 
-    `atrium.main.db` resolves to the vector-DB adapter on first access
+    `trovell.main.db` resolves to the vector-DB adapter on first access
     rather than at import time, so importing this module does not pull
     in `qdrant_client` / `psycopg_pool`. A plain `setattr(module,
     "db", ...)` — which is what monkeypatch does — shadows this hook
@@ -303,7 +303,7 @@ else:
 ocr_adapter = None
 if env_bool("OCR_ENABLED"):
     try:
-        from atrium.ocr_adapter import build_ocr_adapter
+        from trovell.ocr_adapter import build_ocr_adapter
         ocr_adapter = build_ocr_adapter(
             lang=env_str("OCR_LANG"),
             tesseract_cmd=env_str("TESSERACT_CMD") or None,
@@ -314,23 +314,23 @@ if env_bool("OCR_ENABLED"):
         log.warning(
             "OCR_ENABLED=1 but the OCR adapter failed to initialize "
             "(%s: %s). OCR will not be used as a fallback. "
-            "Install \"atrium-rag[ocr]\" (and the Tesseract binary for "
+            "Install \"trovell-rag[ocr]\" (and the Tesseract binary for "
             "OCR_PROVIDER=tesseract) to enable it.",
             type(exc).__name__, exc,
         )
         ocr_adapter = None
 else:
-    log.info("OCR disabled (set OCR_ENABLED=1 + install atrium-rag[ocr] to enable)")
+    log.info("OCR disabled (set OCR_ENABLED=1 + install trovell-rag[ocr] to enable)")
 
 parser = UniversalParser(vision_adapter=vision, ocr_adapter=ocr_adapter)
 
 # Embedder: shared configuration with the worker. See
-# atrium/embedder_config.py for the default model + dimension. Both the
+# trovell/embedder_config.py for the default model + dimension. Both the
 # HTTP service and the worker construct the embedder through
 # `build_embedder()` so they cannot drift on model or dim.
 try:
     embedder = build_embedder(base_url=default_base_url())
-except AtriumSetupError as exc:
+except TrovellSetupError as exc:
     # No embedding endpoint is configured. That is a setup problem, not
     # a crash: the process must still be able to start far enough to
     # say so, so the message is kept and the lifespan reports it.
@@ -344,13 +344,13 @@ async def lifespan(app: FastAPI):
     """FastAPI lifespan: verify the vector collection's dim matches
     the embedder's dim on startup. The Qdrant adapter raises
     ValueError on dim mismatch; the PgVector adapter does the same
-    (see atrium/adapters.py). A misconfigured collection that disagrees
+    (see trovell/adapters.py). A misconfigured collection that disagrees
     with the embedder's dim surfaces here, not on the first ingest.
 
     `db.ensure_collection` is idempotent — it no-ops when the
     collection already exists with the right dim and creates it
     when missing. The lifespan context runs at app startup, AFTER
-    module import, so tests that import `atrium.main` (e.g.
+    module import, so tests that import `trovell.main` (e.g.
     `tests/test_v0_suite.py`) don't trigger the network call.
     """
     if embedder is None:
@@ -373,14 +373,14 @@ async def lifespan(app: FastAPI):
             log.warning(
                 "the embedding endpoint is not answering (%s). The service "
                 "is up, but /ingest and /search will fail until it is: "
-                "run `atrium init` to point at a reachable one.",
+                "run `trovell init` to point at a reachable one.",
                 detail,
             )
     log.info(
         "job store: %s", data_path("JOB_DB_PATH", "jobs.db"),
     )
     log.info(
-        "vector store: %s (%s)", DB_TYPE, data_path("LOCAL_DB_PATH", "atrium_local.db"),
+        "vector store: %s (%s)", DB_TYPE, data_path("LOCAL_DB_PATH", "trovell_local.db"),
     )
     try:
         _get_db().ensure_collection("documents", embedder.dimension)
@@ -426,11 +426,11 @@ async def lifespan(app: FastAPI):
             log.warning("could not close the vector store: %s", exc)
 
 
-app = FastAPI(title="Atrium", lifespan=lifespan)
+app = FastAPI(title="Trovell", lifespan=lifespan)
 
 
-@app.exception_handler(AtriumSetupError)
-async def _setup_error_handler(request: Request, exc: AtriumSetupError):
+@app.exception_handler(TrovellSetupError)
+async def _setup_error_handler(request: Request, exc: TrovellSetupError):
     """A setup problem reaches the client as a sentence.
 
     The status is 503: the service is fine, the dependency is not.
@@ -439,7 +439,7 @@ async def _setup_error_handler(request: Request, exc: AtriumSetupError):
 
 
 # Bearer-token gate. Skipped when API_KEY is empty (dev default).
-# See atrium.security for the matching + extraction logic.
+# See trovell.security for the matching + extraction logic.
 from starlette.middleware.base import BaseHTTPMiddleware
 
 
@@ -550,8 +550,8 @@ async def search(body: SearchRequest):
     """Search the ingested corpus.
 
     This is the corpus-level retrieval endpoint — the HTTP counterpart
-    of ``atrium search``. It embeds the query and then runs
-    ``atrium.retrieval.retrieve_and_rerank``: wide candidate fetch →
+    of ``trovell search``. It embeds the query and then runs
+    ``trovell.retrieval.retrieve_and_rerank``: wide candidate fetch →
     optional cross-encoder rerank → parent dedup → parent resolution.
 
     The benchmark harness runs its own retrieval implementation
@@ -571,7 +571,7 @@ async def search(body: SearchRequest):
     * ``top_k`` beats ``DEFAULT_TOP_K``
     * ``rerank`` beats ``RERANK_ENABLED``
     """
-    from atrium.retrieval import retrieve_and_rerank
+    from trovell.retrieval import retrieve_and_rerank
 
     query = (body.query or "").strip()
     if not query:
@@ -592,7 +592,7 @@ async def search(body: SearchRequest):
     reranker = None
     want_rerank = body.rerank if body.rerank is not None else env_bool("RERANK_ENABLED")
     if want_rerank:
-        from atrium.rerank_adapter import get_cached_reranker
+        from trovell.rerank_adapter import get_cached_reranker
 
         # One adapter per process, reused by every request (see
         # `get_cached_reranker`): the cross-encoder is built and
@@ -607,7 +607,7 @@ async def search(body: SearchRequest):
                 # request would be a lie.
                 raise HTTPException(
                     503,
-                    "reranker requested but unavailable — install `atrium-rag[rerank]` "
+                    "reranker requested but unavailable — install `trovell-rag[rerank]` "
                     "and set RERANK_ENABLED=1 (or RERANK_BACKEND=cohere with "
                     "COHERE_API_KEY)",
                 )
@@ -635,7 +635,7 @@ async def search(body: SearchRequest):
     # corpus read, and it would be thrown away.
     bm25_index = None
     if env_bool("HYBRID_ENABLED", True):
-        from atrium.bm25 import contains_cjk
+        from trovell.bm25 import contains_cjk
 
         if not contains_cjk(query):
             try:
@@ -745,7 +745,7 @@ def _parse_chunking_overrides(
     """
     import json
 
-    from atrium.smart_chunker import resolve_chunk_config
+    from trovell.smart_chunker import resolve_chunk_config
 
     mode = (chunking_mode or DEFAULT_CHUNKING_MODE).strip() or DEFAULT_CHUNKING_MODE
     overrides = None
@@ -977,7 +977,7 @@ async def enqueue_job(
     """Queue one document for asynchronous ingestion. Returns 202 + job_id.
 
     The document is written to the job store with the options that
-    apply to it; a worker (`python -m atrium.worker`) claims queued
+    apply to it; a worker (`python -m trovell.worker`) claims queued
     jobs and runs the parse → chunk → embed → store pipeline. Poll
     `GET /jobs/{job_id}` for the status.
 
@@ -1074,7 +1074,7 @@ async def preview_chunks(
     # request must not come back as a success.
     mode, config = _parse_chunking_overrides(chunking_mode, chunking_config)
     try:
-        from atrium.smart_chunker import chunk_with_mode
+        from trovell.smart_chunker import chunk_with_mode
 
         file_bytes = await file.read()
         check_payload_size(len(file_bytes))
@@ -1099,7 +1099,7 @@ async def preview_chunks(
         )
         
         # 3. Format for the UI
-        from atrium.smart_chunker import resolve_chunk_config
+        from trovell.smart_chunker import resolve_chunk_config
 
         strategy = resolve_chunk_config(mode, config).strategy
         # The response is the whole document's chunks. A 100 MB document
@@ -1364,11 +1364,11 @@ async def retrieval_lab_prepare(
     import numpy as np
 
     try:
-        from atrium.smart_chunker import chunk_with_mode
+        from trovell.smart_chunker import chunk_with_mode
     except ImportError:
         # smart_chunker shim missing in this build — fall back to the
         # legacy chunk_elements so the endpoint still works.
-        from atrium.smart_chunker import chunk_elements
+        from trovell.smart_chunker import chunk_elements
         chunk_with_mode = None  # type: ignore[assignment]
 
     file_bytes = await file.read()
@@ -1466,7 +1466,7 @@ async def retrieval_lab_prepare(
     bm25_index = None
     if kept_chunks:
         try:
-            from atrium.bm25 import BM25Index
+            from trovell.bm25 import BM25Index
             bm25_index = BM25Index()
             for i, c in enumerate(kept_chunks):
                 # chunk_id is the public identifier; BM25 stores it
@@ -1627,7 +1627,7 @@ async def retrieval_lab_search(
     # and the product rank the same way. When there were two copies of
     # this algorithm, the lab measured a different system than the one
     # the product ran.
-    from atrium.retrieval import rrf_fuse
+    from trovell.retrieval import rrf_fuse
 
     dense_ids = [kept_chunks[int(idx)]["chunk_id"] for idx in dense_ranks]
     sparse_ids = [str(cid) for cid, _score, _meta in sparse_hits]

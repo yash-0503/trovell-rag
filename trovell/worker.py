@@ -1,10 +1,10 @@
 """
-atrium/worker.py
+trovell/worker.py
 
 Standalone async ingestion worker. Drains the JobStore queue by claiming
 pending jobs, running `run_ingestion` on each, and updating status.
 
-Run with:  python -m atrium.worker
+Run with:  python -m trovell.worker
 Scale by spawning more processes — Postgres SKIP LOCKED or SQLite
 BEGIN IMMEDIATE make claim atomic across workers.
 """
@@ -20,15 +20,15 @@ import time
 import traceback
 import uuid
 
-from atrium.adapters import build_store
-from atrium.config import data_path, env_bool, env_float, env_int, env_str
-from atrium.embedder_config import build_embedder, default_base_url
-from atrium.errors import NoReadableContentError
-from atrium.job_store import JobStore
-from atrium.pipeline import run_ingestion
-from atrium.smart_chunker import DEFAULT_CHUNKING_MODE
-from atrium.universal_parser import UniversalParser
-from atrium.vision_adapters import OllamaVisionAdapter
+from trovell.adapters import build_store
+from trovell.config import data_path, env_bool, env_float, env_int, env_str
+from trovell.embedder_config import build_embedder, default_base_url
+from trovell.errors import NoReadableContentError
+from trovell.job_store import JobStore
+from trovell.pipeline import run_ingestion
+from trovell.smart_chunker import DEFAULT_CHUNKING_MODE
+from trovell.universal_parser import UniversalParser
+from trovell.vision_adapters import OllamaVisionAdapter
 
 # Idempotent on re-import; matches main.py's basicConfig shape.
 logging.basicConfig(
@@ -79,7 +79,7 @@ signal.signal(signal.SIGINT, _handle_signal)
 # Each worker process boots its own parser/embedder/db — restartable
 # without coordinating with the API.
 def _build_parser_and_ocr():
-    """Returns (parser, ocr_adapter_or_None). Mirrors atrium/main.py."""
+    """Returns (parser, ocr_adapter_or_None). Mirrors trovell/main.py."""
     raw_url = env_str("EMBED_BASE_URL")
     clean_host = raw_url.replace("/v1", "").rstrip("/")
 
@@ -99,7 +99,7 @@ def _build_parser_and_ocr():
     ocr_adapter = None
     if env_bool("OCR_ENABLED"):
         try:
-            from atrium.ocr_adapter import build_ocr_adapter
+            from trovell.ocr_adapter import build_ocr_adapter
             ocr_adapter = build_ocr_adapter(
                 lang=env_str("OCR_LANG"),
                 tesseract_cmd=env_str("TESSERACT_CMD") or None,

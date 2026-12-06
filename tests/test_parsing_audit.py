@@ -28,8 +28,8 @@ from pathlib import Path
 
 import pytest
 
-from atrium.smart_chunker import chunk_elements
-from atrium.universal_parser import UniversalParser
+from trovell.smart_chunker import chunk_elements
+from trovell.universal_parser import UniversalParser
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 W2_PDF = REPO_ROOT / "tests" / "benchmarks" / "fixtures" / "17_irs_w2" / "source.pdf"
@@ -274,7 +274,7 @@ def test_sec_10k_chunk_count_after_fix():
 # a real public-domain or CC-licensed file downloaded from the source
 # noted in its meta.json. No synthetic input.
 
-from atrium.universal_parser import UniversalParser as _ParserForFixtures  # noqa: E402
+from trovell.universal_parser import UniversalParser as _ParserForFixtures  # noqa: E402
 
 PARSING_FIX = REPO_ROOT / "tests" / "parsing_fixtures"
 

@@ -23,7 +23,7 @@ Adapter shape mirrors `OcrAdapterProtocol` / `VisionCaptionAdapter`:
 a Protocol with the methods we need, plus concrete implementations
 behind try/except import so a missing optional dep never crashes
 the server. `LocalBgeReranker` requires sentence-transformers (in
-`atrium-rag[rerank]`); `CohereReranker` requires the `cohere`
+`trovell-rag[rerank]`); `CohereReranker` requires the `cohere`
 SDK + an API key. Auto-attach in main.py tries local first, then
 Cohere if the env says so.
 
@@ -45,7 +45,7 @@ import threading
 import time
 from typing import Any, Optional, Protocol
 
-from atrium.config import env_bool, env_int, env_str
+from trovell.config import env_bool, env_int, env_str
 
 log = logging.getLogger("ingest.rerank")
 

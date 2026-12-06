@@ -54,7 +54,7 @@ EOF
 fi
 
 echo "=============================================="
-echo " atrium local CI — $ROOT"
+echo " trovell local CI — $ROOT"
 echo " interpreter: $VENV (Python $PY_VER)"
 echo "=============================================="
 echo
@@ -103,12 +103,12 @@ run_job() {
 # ---------------------------------------------------------------------------
 # 1. Lint
 # ---------------------------------------------------------------------------
-run_job "Lint" required "$VENV/bin/ruff" check atrium tests scripts
+run_job "Lint" required "$VENV/bin/ruff" check trovell tests scripts
 
 # ---------------------------------------------------------------------------
 # 2. Typecheck (advisory, same as CI)
 # ---------------------------------------------------------------------------
-run_job "Typecheck (advisory)" advisory "$VENV/bin/mypy" atrium
+run_job "Typecheck (advisory)" advisory "$VENV/bin/mypy" trovell
 
 # ---------------------------------------------------------------------------
 # 3. Test
@@ -149,14 +149,14 @@ else
         #    module, a broken MANIFEST.in or a console script that does not
         #    land. It is the one CI job that tests what a user actually gets.
         # -------------------------------------------------------------------
-        SMOKE_VENV="/tmp/atrium-ci-smoke"
+        SMOKE_VENV="/tmp/trovell-ci-smoke"
         rm -rf "$SMOKE_VENV"
         echo "----------------------------------------------"
         echo "▶ Install the built artifact"
         echo "----------------------------------------------"
         "$PY" -m venv "$SMOKE_VENV"
         "$SMOKE_VENV/bin/pip" install --quiet dist/*.whl
-        # Run from /tmp so `import atrium` resolves to the INSTALLED package
+        # Run from /tmp so `import trovell` resolves to the INSTALLED package
         # and not to the source tree next door.
         ( cd /tmp && "$SMOKE_VENV/bin/python" "$ROOT/scripts/smoke_test.py" )
         smoke_code=$?
@@ -184,7 +184,7 @@ fi
 if [[ $WITH_DOCKER -eq 1 ]]; then
     if command -v docker >/dev/null 2>&1; then
         run_job "Build the container image" required \
-            docker build -t atrium-rag:local .
+            docker build -t trovell-rag:local .
     else
         echo "▶ Build the container image — skipped (docker not on PATH)"
         echo

@@ -2,10 +2,10 @@
 """
 smoke_test.py
 
-Verify an *installed* atrium — the artifact a user gets from
-`pip install atrium-rag`, not the source tree.
+Verify an *installed* trovell — the artifact a user gets from
+`pip install trovell-rag`, not the source tree.
 
-    pip install dist/atrium_rag-*.whl
+    pip install dist/trovell_rag-*.whl
     python scripts/smoke_test.py
 
 It runs from any directory and needs no services: no Qdrant, no
@@ -15,11 +15,11 @@ chunker, the HTTP routes, the config resolver, the job queue.
 
 Exits 0 when everything passes, 1 otherwise.
 
-Run it from outside the repository (or with the repo's `atrium/`
+Run it from outside the repository (or with the repo's `trovell/`
 directory not on sys.path) or it will test the source tree instead of
 the installed package:
 
-    cd /tmp && python /path/to/atrium/scripts/smoke_test.py
+    cd /tmp && python /path/to/trovell/scripts/smoke_test.py
 """
 
 from __future__ import annotations
@@ -43,40 +43,40 @@ def check(name: str, fn):
 
 
 def check_import():
-    import atrium
+    import trovell
 
-    return f"version {atrium.__version__}"
+    return f"version {trovell.__version__}"
 
 
 def check_console_script():
-    exe = Path(sys.executable).parent / "atrium"
+    exe = Path(sys.executable).parent / "trovell"
     if not exe.exists():
-        raise AssertionError("no `atrium` console script next to the interpreter")
+        raise AssertionError("no `trovell` console script next to the interpreter")
     out = subprocess.run(
         [str(exe), "version"], capture_output=True, text=True, timeout=60,
     )
     if out.returncode != 0:
-        raise AssertionError(f"`atrium version` exited {out.returncode}: {out.stderr}")
+        raise AssertionError(f"`trovell version` exited {out.returncode}: {out.stderr}")
     return out.stdout.strip()
 
 
 def check_submodules():
     # The public surface, imported the way a user imports it.
-    from atrium.adapters import QdrantAdapter  # noqa: F401
-    from atrium.config import get_settings
-    from atrium.embedder_config import build_embedder  # noqa: F401
-    from atrium.job_store import JobStore  # noqa: F401
-    from atrium.pipeline import ingest_document  # noqa: F401
-    from atrium.retrieval import retrieve_and_rerank  # noqa: F401
-    from atrium.smart_chunker import chunk_with_mode  # noqa: F401
-    from atrium.universal_parser import UniversalParser  # noqa: F401
+    from trovell.adapters import QdrantAdapter  # noqa: F401
+    from trovell.config import get_settings
+    from trovell.embedder_config import build_embedder  # noqa: F401
+    from trovell.job_store import JobStore  # noqa: F401
+    from trovell.pipeline import ingest_document  # noqa: F401
+    from trovell.retrieval import retrieve_and_rerank  # noqa: F401
+    from trovell.smart_chunker import chunk_with_mode  # noqa: F401
+    from trovell.universal_parser import UniversalParser  # noqa: F401
 
     settings = get_settings()
     return f"{settings.vector_db} / {settings.embed_model} / {settings.default_top_k}"
 
 
 def check_parser():
-    from atrium.universal_parser import UniversalParser
+    from trovell.universal_parser import UniversalParser
 
     parser = UniversalParser()
     md = b"# Title\n\nA paragraph with some prose in it.\n"
@@ -87,8 +87,8 @@ def check_parser():
 
 
 def check_chunker():
-    from atrium.smart_chunker import chunk_with_mode
-    from atrium.universal_parser import UniversalParser
+    from trovell.smart_chunker import chunk_with_mode
+    from trovell.universal_parser import UniversalParser
 
     parser = UniversalParser()
     md = b"# Title\n\n" + (b"A paragraph of prose. " * 40)
@@ -102,7 +102,7 @@ def check_chunker():
 
 def check_pdf():
     """Parse a real PDF, if one is reachable without the corpus."""
-    from atrium.universal_parser import UniversalParser
+    from trovell.universal_parser import UniversalParser
 
     candidates = [
         Path(__file__).resolve().parent.parent
@@ -122,7 +122,7 @@ def check_pdf():
 
 
 def check_routes():
-    from atrium.main import app
+    from trovell.main import app
 
     paths = {r.path for r in app.routes}
     expected = {
@@ -136,21 +136,21 @@ def check_routes():
 
 
 def check_config_precedence():
-    from atrium.config import env_str, get_settings
+    from trovell.config import env_str, get_settings
 
-    os.environ["ATRIUM_SMOKE_TEST"] = "from-env"
+    os.environ["TROVELL_SMOKE_TEST"] = "from-env"
     try:
-        if env_str("ATRIUM_SMOKE_TEST") != "from-env":
+        if env_str("TROVELL_SMOKE_TEST") != "from-env":
             raise AssertionError("environment variable did not win")
     finally:
-        os.environ.pop("ATRIUM_SMOKE_TEST", None)
+        os.environ.pop("TROVELL_SMOKE_TEST", None)
     if not get_settings().embed_dim:
         raise AssertionError("embed_dim is not set")
     return "environment > .env > default"
 
 
 def check_job_queue():
-    from atrium.job_store import JobStore
+    from trovell.job_store import JobStore
 
     with tempfile.TemporaryDirectory() as tmp:
         store = JobStore(db_path=str(Path(tmp) / "jobs.db"))
@@ -165,7 +165,7 @@ def check_job_queue():
 
 
 def check_ocr_provider():
-    from atrium.ocr_adapter import build_ocr_adapter
+    from trovell.ocr_adapter import build_ocr_adapter
 
     try:
         adapter = build_ocr_adapter(provider="rapidocr")
@@ -177,8 +177,8 @@ def check_ocr_provider():
 
 
 def main() -> int:
-    print(f"atrium smoke test — python {sys.version.split()[0]}")
-    print(f"  from: {Path(atrium_path()).parent if atrium_path() else '?'}")
+    print(f"trovell smoke test — python {sys.version.split()[0]}")
+    print(f"  from: {Path(trovell_path()).parent if trovell_path() else '?'}")
     print()
 
     check("package imports", check_import)
@@ -202,11 +202,11 @@ def main() -> int:
     return 0
 
 
-def atrium_path():
+def trovell_path():
     try:
-        import atrium
+        import trovell
 
-        return atrium.__file__
+        return trovell.__file__
     except Exception:
         return None
 

@@ -5,9 +5,9 @@ measure_performance.py
 Measure what the product costs, on the build that ships.
 
     python scripts/measure_performance.py \
-        --corpus ~/atrium-benchmarks/tests/benchmarks/fixtures \
+        --corpus ~/trovell-benchmarks/tests/benchmarks/fixtures \
         --limit 19 \
-        --queries ~/atrium-benchmarks/eval_v2/questions.jsonl \
+        --queries ~/trovell-benchmarks/eval_v2/questions.jsonl \
         --out docs/measurements.json
 
 Four numbers come out:
@@ -17,8 +17,8 @@ Four numbers come out:
   resident MB      the RSS it settles at afterwards, serving search
   search p50/p95   the latency of the retrieval path the API uses
 
-The script uses the production code paths — `atrium.pipeline.ingest_document`
-and `atrium.retrieval.retrieve_and_rerank` — because a number measured
+The script uses the production code paths — `trovell.pipeline.ingest_document`
+and `trovell.retrieval.retrieve_and_rerank` — because a number measured
 against a reimplementation of the product is a number about the
 reimplementation.
 
@@ -170,7 +170,7 @@ def _time_searches(args, embedder, db, queries) -> tuple[list[float], list[float
     user waits for — which includes the round trip to the embedding
     endpoint.
     """
-    from atrium.retrieval import retrieve_and_rerank
+    from trovell.retrieval import retrieve_and_rerank
 
     retrieval_ms: list[float] = []
     total_ms: list[float] = []
@@ -197,9 +197,9 @@ def _serve_phase(args, embedder) -> int:
     The number on the website is the second one, so it is measured
     here, in a process that never ingested anything.
     """
-    from atrium.local_store import SqliteAdapter
+    from trovell.local_store import SqliteAdapter
 
-    store_path = Path(args.store or "/tmp/atrium_measure.db")
+    store_path = Path(args.store or "/tmp/trovell_measure.db")
     if not store_path.exists():
         print(f"no store at {store_path}", file=sys.stderr)
         return 1
@@ -224,7 +224,7 @@ def _serve_phase(args, embedder) -> int:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Measure what Atrium costs.")
+    parser = argparse.ArgumentParser(description="Measure what Trovell costs.")
     parser.add_argument("--corpus", default=None, help="the fixture directory")
     parser.add_argument("--limit", type=int, default=0, help="how many documents")
     parser.add_argument("--queries", default=None, help="a JSONL file of questions")
@@ -241,11 +241,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--store", default=None, help="the store the serve phase reads")
     args = parser.parse_args(argv)
 
-    from atrium.config import env_str
-    from atrium.embedder_config import build_embedder
-    from atrium.local_store import SqliteAdapter
-    from atrium.pipeline import ingest_document
-    from atrium.universal_parser import UniversalParser
+    from trovell.config import env_str
+    from trovell.embedder_config import build_embedder
+    from trovell.local_store import SqliteAdapter
+    from trovell.pipeline import ingest_document
+    from trovell.universal_parser import UniversalParser
 
     embedder = build_embedder()
 
@@ -262,7 +262,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     # A scratch store, so the measurement is not polluted by whatever
     # corpus is already on this machine.
-    scratch = Path(args.store or "/tmp/atrium_measure.db")
+    scratch = Path(args.store or "/tmp/trovell_measure.db")
     if scratch.exists():
         scratch.unlink()
     db = SqliteAdapter(path=str(scratch))

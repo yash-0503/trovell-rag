@@ -1,17 +1,17 @@
 """
-atrium/mime.py
+trovell/mime.py
 
 MIME detection, with no web framework and no heavy dependencies.
 
-This used to live inside `atrium.main`, which meant the CLI had to
+This used to live inside `trovell.main`, which meant the CLI had to
 import FastAPI (~220 ms) just to work out what a file was. The
 detection logic has no business depending on an HTTP framework, and
-`atrium ingest` / `atrium search` are CLI commands that never serve a
+`trovell ingest` / `trovell search` are CLI commands that never serve a
 request. So it lives here now: a leaf module with nothing but the
 standard library (plus `python-magic` when it happens to be
 installed), importable from the CLI, the API and the worker alike.
 
-`atrium.main` re-exports the private names (`_detect_mime`,
+`trovell.main` re-exports the private names (`_detect_mime`,
 `_match_signature`, ...) so existing imports and tests keep working.
 """
 

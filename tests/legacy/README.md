@@ -32,7 +32,7 @@ tree.
 that same never-committed set. Unlike the rest, they were small enough
 to restore into the shipped tree in v0.2.0 — see the CHANGELOG.)
 
-The shipped `atrium/smart_chunker.py` is the character-based generation.
+The shipped `trovell/smart_chunker.py` is the character-based generation.
 It carries the *strategy* work from the grid (the `balanced` / `precise` /
 `context_rich` presets, the `chunk_with_mode` dispatcher, the 5-strategy
 dispatch table) but not the token-based *config surface*.

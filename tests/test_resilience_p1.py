@@ -26,11 +26,11 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
-from atrium.config import DEFAULTS, data_path, env_str
-from atrium.local_store import SqliteAdapter
-from atrium.models import ChunkRecord, SourceMetadata
-from atrium.pipeline import ingest_document
-from atrium.universal_parser import ParsedElement, UniversalParser
+from trovell.config import DEFAULTS, data_path, env_str
+from trovell.local_store import SqliteAdapter
+from trovell.models import ChunkRecord, SourceMetadata
+from trovell.pipeline import ingest_document
+from trovell.universal_parser import ParsedElement, UniversalParser
 
 
 def _chunk(chunk_id: str, doc_id: str = "doc-1", text: str = "text") -> ChunkRecord:
@@ -49,8 +49,8 @@ def _chunk(chunk_id: str, doc_id: str = "doc-1", text: str = "text") -> ChunkRec
 
 @pytest.fixture
 def app_with_mocks(monkeypatch):
-    from atrium.job_store import JobStore
-    from atrium.main import app
+    from trovell.job_store import JobStore
+    from trovell.main import app
 
     parser = MagicMock()
     parser.parse.return_value = [
@@ -69,10 +69,10 @@ def app_with_mocks(monkeypatch):
     db.upsert.return_value = None
     db.replace_chunks.return_value = None
 
-    monkeypatch.setattr("atrium.main.parser", parser)
-    monkeypatch.setattr("atrium.main.embedder", embedder)
-    monkeypatch.setattr("atrium.main.db", db)
-    monkeypatch.setattr("atrium.main.job_store", JobStore(db_path=":memory:"))
+    monkeypatch.setattr("trovell.main.parser", parser)
+    monkeypatch.setattr("trovell.main.embedder", embedder)
+    monkeypatch.setattr("trovell.main.db", db)
+    monkeypatch.setattr("trovell.main.job_store", JobStore(db_path=":memory:"))
     return app, parser, embedder, db
 
 
@@ -82,10 +82,10 @@ def app_with_mocks(monkeypatch):
 
 
 def test_the_server_binds_loopback_by_default():
-    from atrium.cli import _is_loopback
+    from trovell.cli import _is_loopback
 
-    assert DEFAULTS["ATRIUM_BIND"] == "127.0.0.1"
-    assert env_str("ATRIUM_BIND") == "127.0.0.1"
+    assert DEFAULTS["TROVELL_BIND"] == "127.0.0.1"
+    assert env_str("TROVELL_BIND") == "127.0.0.1"
     assert _is_loopback("127.0.0.1")
     assert _is_loopback("localhost")
     assert not _is_loopback("0.0.0.0")
@@ -126,7 +126,7 @@ def test_the_container_still_binds_everywhere():
     ],
 )
 def test_an_invalid_chunking_config_is_rejected(config, field):
-    from atrium.smart_chunker import resolve_chunk_config
+    from trovell.smart_chunker import resolve_chunk_config
 
     with pytest.raises(ValueError) as excinfo:
         resolve_chunk_config("custom", config)
@@ -134,7 +134,7 @@ def test_an_invalid_chunking_config_is_rejected(config, field):
 
 
 def test_a_valid_chunking_config_is_accepted():
-    from atrium.smart_chunker import resolve_chunk_config
+    from trovell.smart_chunker import resolve_chunk_config
 
     resolved = resolve_chunk_config("custom", {"target_chars": 900, "overlap_chars": 100})
     assert resolved.target_chars == 900
@@ -247,7 +247,7 @@ def test_an_oversize_file_is_rejected_before_it_is_read(app_with_mocks, monkeypa
 
 
 def test_a_job_that_keeps_failing_is_given_up_on(tmp_path):
-    from atrium.job_store import JobStore
+    from trovell.job_store import JobStore
 
     store = JobStore(db_path=str(tmp_path / "jobs.db"))
     store.enqueue("j1", "doc-1", {"file_bytes_b64": "AAA", "filename": "a.pdf", "mime": "application/pdf"})
@@ -270,7 +270,7 @@ def test_a_job_that_keeps_failing_is_given_up_on(tmp_path):
 
 
 def test_the_per_job_timeout_is_armed(monkeypatch):
-    from atrium import worker as worker_module
+    from trovell import worker as worker_module
 
     monkeypatch.setattr(worker_module, "JOB_TIMEOUT_SECONDS", 1.0)
     worker_module._arm_job_timeout()
@@ -287,7 +287,7 @@ def test_the_per_job_timeout_is_armed(monkeypatch):
 
 
 def test_the_job_store_uses_wal_and_a_busy_timeout(tmp_path):
-    from atrium.job_store import JobStore
+    from trovell.job_store import JobStore
 
     store = JobStore(db_path=str(tmp_path / "jobs.db"))
     mode = store._conn.execute("PRAGMA journal_mode").fetchone()[0]
@@ -302,7 +302,7 @@ def test_the_job_store_uses_wal_and_a_busy_timeout(tmp_path):
 
 
 def test_the_ocr_adapter_counts_its_failures():
-    from atrium.ocr_adapter import RapidOCRAdapter
+    from trovell.ocr_adapter import RapidOCRAdapter
 
     adapter = RapidOCRAdapter(lang="eng")
 
@@ -348,7 +348,7 @@ def test_the_ingest_reports_the_ocr_failures():
 
 
 def test_a_finished_job_drops_its_payload(tmp_path):
-    from atrium.job_store import JobStore
+    from trovell.job_store import JobStore
 
     store = JobStore(db_path=str(tmp_path / "jobs.db"))
     store.enqueue("j1", "doc-1", {"file_bytes_b64": "QUJD", "filename": "a.pdf", "mime": "application/pdf"})
@@ -361,7 +361,7 @@ def test_a_finished_job_drops_its_payload(tmp_path):
 
 
 def test_old_finished_jobs_are_purged(tmp_path):
-    from atrium.job_store import JobStore
+    from trovell.job_store import JobStore
 
     store = JobStore(db_path=str(tmp_path / "jobs.db"))
     store.create("j1", "doc-1")
@@ -402,7 +402,7 @@ def test_the_parser_state_is_per_thread():
 
 
 def test_the_local_paths_are_absolute(monkeypatch, tmp_path):
-    monkeypatch.setenv("ATRIUM_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TROVELL_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("JOB_DB_PATH", "jobs.db")
     job = data_path("JOB_DB_PATH", "jobs.db")
     assert job.is_absolute()
@@ -410,9 +410,9 @@ def test_the_local_paths_are_absolute(monkeypatch, tmp_path):
 
 
 def test_the_api_and_the_worker_resolve_the_same_job_store(monkeypatch, tmp_path):
-    from atrium import worker as worker_module
+    from trovell import worker as worker_module
 
-    monkeypatch.setenv("ATRIUM_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TROVELL_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("JOB_DB_PATH", "jobs.db")
     api_path = data_path("JOB_DB_PATH", "jobs.db")
     worker_path = Path(worker_module._build_job_store().db_path)

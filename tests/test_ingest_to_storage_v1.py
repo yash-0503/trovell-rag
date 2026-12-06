@@ -47,11 +47,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from atrium.adapters import QdrantAdapter
-from atrium.embedder_config import DEFAULT_EMBED_DIM, DEFAULT_EMBED_MODEL, build_embedder
-from atrium.models import ChunkRecord, SourceMetadata
-from atrium.pipeline import _build_chunk_record, run_ingestion
-from atrium.retrieval import retrieve_and_rerank
+from trovell.adapters import QdrantAdapter
+from trovell.embedder_config import DEFAULT_EMBED_DIM, DEFAULT_EMBED_MODEL, build_embedder
+from trovell.models import ChunkRecord, SourceMetadata
+from trovell.pipeline import _build_chunk_record, run_ingestion
+from trovell.retrieval import retrieve_and_rerank
 
 # ---------------------------------------------------------------------------
 # Stub producer types (smart_chunker.ChunkRecord-shaped; we don't import
@@ -171,7 +171,7 @@ class TestPipelineMetadataPropagation:
         job_store = MagicMock()
 
         with patch(
-            "atrium.pipeline.chunk_with_mode",
+            "trovell.pipeline.chunk_with_mode",
             return_value=[sc_parent, sc_child],
         ):
             run_ingestion(
@@ -223,7 +223,7 @@ class TestPipelineMetadataPropagation:
         db.replace_chunks.return_value = None
         job_store = MagicMock()
 
-        with patch("atrium.pipeline.chunk_with_mode", return_value=[sc_flat]):
+        with patch("trovell.pipeline.chunk_with_mode", return_value=[sc_flat]):
             run_ingestion(
                 job_id="j",
                 doc_id="doc-1",
@@ -502,9 +502,9 @@ class TestSqliteV1ParentChildRoundtrip:
     """
 
     def _store(self, tmp_path):
-        from atrium.local_store import SqliteAdapter
+        from trovell.local_store import SqliteAdapter
 
-        return SqliteAdapter(path=str(tmp_path / "atrium_local.db"))
+        return SqliteAdapter(path=str(tmp_path / "trovell_local.db"))
 
     def test_parent_text_reaches_the_final_hit(self, tmp_path):
         store = self._store(tmp_path)
@@ -690,7 +690,7 @@ class TestEmbedderConfigConsistency:
         # Lock that the previous bug (main.py:181 hardcoding
         # nomic/768) does not regress. If a future edit reintroduces
         # the hardcoded values, this test fails.
-        from atrium import main as main_mod, worker as worker_mod
+        from trovell import main as main_mod, worker as worker_mod
         main_src = open(main_mod.__file__).read()
         worker_src = open(worker_mod.__file__).read()
         assert 'model="nomic-embed-text:v1.5"' not in main_src, (
@@ -722,9 +722,9 @@ class TestEmbedderConfigConsistency:
 
 class TestProvenanceRoundTrip:
     def test_the_local_store_returns_the_page_and_the_heading_path(self, tmp_path):
-        from atrium.local_store import SqliteAdapter
+        from trovell.local_store import SqliteAdapter
 
-        store = SqliteAdapter(path=str(tmp_path / "atrium_local.db"))
+        store = SqliteAdapter(path=str(tmp_path / "trovell_local.db"))
         store.ensure_collection("documents", dim=4)
         store.upsert([_make_v0_record(text="a chunk from page 7")])
 
@@ -734,9 +734,9 @@ class TestProvenanceRoundTrip:
         assert hits[0]["section_path"] == ["H1"]
 
     def test_the_local_store_returns_the_parents_page_and_heading_path(self, tmp_path):
-        from atrium.local_store import SqliteAdapter
+        from trovell.local_store import SqliteAdapter
 
-        store = SqliteAdapter(path=str(tmp_path / "atrium_local.db"))
+        store = SqliteAdapter(path=str(tmp_path / "trovell_local.db"))
         store.ensure_collection("documents", dim=4)
         parent_id = _uuid_str()
         store.upsert([
@@ -759,10 +759,10 @@ class TestProvenanceRoundTrip:
 
     def test_the_hit_carries_the_provenance_through_the_retrieval_helper(self, tmp_path):
         """The whole chain, through the function the API calls."""
-        from atrium.local_store import SqliteAdapter
-        from atrium.retrieval import retrieve_and_rerank
+        from trovell.local_store import SqliteAdapter
+        from trovell.retrieval import retrieve_and_rerank
 
-        store = SqliteAdapter(path=str(tmp_path / "atrium_local.db"))
+        store = SqliteAdapter(path=str(tmp_path / "trovell_local.db"))
         store.ensure_collection("documents", dim=4)
         store.upsert([_make_v0_record(text="a chunk from page 7")])
 

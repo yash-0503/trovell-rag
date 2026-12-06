@@ -22,7 +22,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from atrium.retrieval import retrieve_with_parent_resolution
+from trovell.retrieval import retrieve_with_parent_resolution
 
 # ---------------------------------------------------------------------------
 # Schema version: deterministic behavior on legacy / v1 / mixed collections.
@@ -45,37 +45,37 @@ def _resp(points):
 class TestQdrantSchemaVersionContract:
     def test_returns_zero_when_no_v1_points(self):
         # The scroll returns no matching point → schema_version=0
-        with patch("atrium.adapters.QdrantClient") as mock_client_cls:
+        with patch("trovell.adapters.QdrantClient") as mock_client_cls:
             mock_client = MagicMock()
             mock_client.scroll.return_value = ([], None)
             mock_client_cls.return_value = mock_client
-            from atrium.adapters import QdrantAdapter
+            from trovell.adapters import QdrantAdapter
             adapter = QdrantAdapter(host="stub", port=6333)
             assert adapter.collection_schema_version() == 0
 
     def test_returns_one_when_v1_points_exist(self):
-        with patch("atrium.adapters.QdrantClient") as mock_client_cls:
+        with patch("trovell.adapters.QdrantClient") as mock_client_cls:
             mock_client = MagicMock()
             mock_client.scroll.return_value = ([MagicMock()], None)
             mock_client_cls.return_value = mock_client
-            from atrium.adapters import QdrantAdapter
+            from trovell.adapters import QdrantAdapter
             adapter = QdrantAdapter(host="stub", port=6333)
             assert adapter.collection_schema_version() == 1
 
     def test_returns_zero_when_count_raises(self):
         # Empty/missing collection surfaces as v0 (legacy default).
-        with patch("atrium.adapters.QdrantClient") as mock_client_cls:
+        with patch("trovell.adapters.QdrantClient") as mock_client_cls:
             mock_client = MagicMock()
             mock_client.scroll.side_effect = Exception("not found")
             mock_client_cls.return_value = mock_client
-            from atrium.adapters import QdrantAdapter
+            from trovell.adapters import QdrantAdapter
             adapter = QdrantAdapter(host="stub", port=6333)
             assert adapter.collection_schema_version() == 0
 
 
 class TestPgVectorSchemaVersionContract:
     def test_returns_zero_when_no_v1_rows(self):
-        with patch("atrium.adapters.ConnectionPool") as mock_pool_cls:
+        with patch("trovell.adapters.ConnectionPool") as mock_pool_cls:
             mock_pool = MagicMock()
             mock_conn = MagicMock()
             mock_cursor = MagicMock()
@@ -84,12 +84,12 @@ class TestPgVectorSchemaVersionContract:
             mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
             mock_pool.connection.return_value = mock_conn
             mock_pool_cls.return_value = mock_pool
-            from atrium.adapters import PgVectorAdapter
+            from trovell.adapters import PgVectorAdapter
             adapter = PgVectorAdapter(conn_info="postgres://stub")
             assert adapter.collection_schema_version() == 0
 
     def test_returns_one_when_v1_rows_exist(self):
-        with patch("atrium.adapters.ConnectionPool") as mock_pool_cls:
+        with patch("trovell.adapters.ConnectionPool") as mock_pool_cls:
             mock_pool = MagicMock()
             mock_conn = MagicMock()
             mock_cursor = MagicMock()
@@ -98,7 +98,7 @@ class TestPgVectorSchemaVersionContract:
             mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
             mock_pool.connection.return_value = mock_conn
             mock_pool_cls.return_value = mock_pool
-            from atrium.adapters import PgVectorAdapter
+            from trovell.adapters import PgVectorAdapter
             adapter = PgVectorAdapter(conn_info="postgres://stub")
             assert adapter.collection_schema_version() == 1
 
@@ -113,11 +113,11 @@ class TestQdrantSearchChildrenContract:
         # Verify the QdrantAdapter.search_children builds a query_filter
         # with is_parent=False. Mocks the search() call and inspects the
         # query_filter kwarg.
-        with patch("atrium.adapters.QdrantClient") as mock_client_cls:
+        with patch("trovell.adapters.QdrantClient") as mock_client_cls:
             mock_client = MagicMock()
             mock_client.query_points.return_value = _resp([])
             mock_client_cls.return_value = mock_client
-            from atrium.adapters import QdrantAdapter
+            from trovell.adapters import QdrantAdapter
             adapter = QdrantAdapter(host="stub", port=6333)
             adapter.search_children([0.0] * 4, top_k=5)
             # Inspect the kwargs passed to client.query_points.
@@ -134,7 +134,7 @@ class TestQdrantSearchChildrenContract:
         # section_path, element_type, parent_id. parent_id=None for
         # children (the child has a parent_id; the field is named to
         # distinguish from the parent itself).
-        with patch("atrium.adapters.QdrantClient") as mock_client_cls:
+        with patch("trovell.adapters.QdrantClient") as mock_client_cls:
             mock_client = MagicMock()
             mock_hit = MagicMock()
             mock_hit.id = "child-uuid"
@@ -150,7 +150,7 @@ class TestQdrantSearchChildrenContract:
             }
             mock_client.query_points.return_value = _resp([mock_hit])
             mock_client_cls.return_value = mock_client
-            from atrium.adapters import QdrantAdapter
+            from trovell.adapters import QdrantAdapter
             adapter = QdrantAdapter(host="stub", port=6333)
             hits = adapter.search_children([0.0] * 4, top_k=5)
             assert len(hits) == 1
@@ -168,10 +168,10 @@ class TestQdrantSearchChildrenContract:
 
 class TestQdrantRetrieveParentsContract:
     def test_empty_input_returns_empty_dict(self):
-        with patch("atrium.adapters.QdrantClient") as mock_client_cls:
+        with patch("trovell.adapters.QdrantClient") as mock_client_cls:
             mock_client = MagicMock()
             mock_client_cls.return_value = mock_client
-            from atrium.adapters import QdrantAdapter
+            from trovell.adapters import QdrantAdapter
             adapter = QdrantAdapter(host="stub", port=6333)
             assert adapter.retrieve_parents([]) == {}
             mock_client.retrieve.assert_not_called()
@@ -179,7 +179,7 @@ class TestQdrantRetrieveParentsContract:
     def test_missing_parents_absent_from_result(self):
         # Client.retrieve returns only parents that exist; the helper
         # must surface only those (no synthetic entries).
-        with patch("atrium.adapters.QdrantClient") as mock_client_cls:
+        with patch("trovell.adapters.QdrantClient") as mock_client_cls:
             mock_client = MagicMock()
             existing_parent = MagicMock()
             existing_parent.id = "p1"
@@ -192,7 +192,7 @@ class TestQdrantRetrieveParentsContract:
             }
             mock_client.retrieve.return_value = [existing_parent]
             mock_client_cls.return_value = mock_client
-            from atrium.adapters import QdrantAdapter
+            from trovell.adapters import QdrantAdapter
             adapter = QdrantAdapter(host="stub", port=6333)
             result = adapter.retrieve_parents(["p1", "p2-missing"])
             # p1 present, p2-missing absent
@@ -203,11 +203,11 @@ class TestQdrantRetrieveParentsContract:
     def test_retrieve_failure_returns_empty_dict(self):
         # Caller (helper) treats empty as "no parents resolved" rather
         # than crashing.
-        with patch("atrium.adapters.QdrantClient") as mock_client_cls:
+        with patch("trovell.adapters.QdrantClient") as mock_client_cls:
             mock_client = MagicMock()
             mock_client.retrieve.side_effect = Exception("connection lost")
             mock_client_cls.return_value = mock_client
-            from atrium.adapters import QdrantAdapter
+            from trovell.adapters import QdrantAdapter
             adapter = QdrantAdapter(host="stub", port=6333)
             assert adapter.retrieve_parents(["p1"]) == {}
 
@@ -291,7 +291,7 @@ class TestSqliteAdapterContract:
     """
 
     def _record(self, **overrides):
-        from atrium.models import ChunkRecord, SourceMetadata
+        from trovell.models import ChunkRecord, SourceMetadata
 
         payload = {
             "doc_id": "doc1",
@@ -312,14 +312,14 @@ class TestSqliteAdapterContract:
         return ChunkRecord(**payload)
 
     def _store(self, tmp_path):
-        from atrium.local_store import SqliteAdapter
+        from trovell.local_store import SqliteAdapter
 
-        return SqliteAdapter(path=str(tmp_path / "atrium_local.db"))
+        return SqliteAdapter(path=str(tmp_path / "trovell_local.db"))
 
     def test_ensure_collection_creates_the_file(self, tmp_path):
         store = self._store(tmp_path)
         store.ensure_collection("documents", 3)
-        assert (tmp_path / "atrium_local.db").exists()
+        assert (tmp_path / "trovell_local.db").exists()
 
     def test_dimension_mismatch_names_both_numbers(self, tmp_path):
         store = self._store(tmp_path)
@@ -470,18 +470,18 @@ class TestLegacyRecordsNoSchemaVersionField:
 
     def test_schema_version_zero_with_empty_collection(self):
         # Empty collection: count returns 0, schema_version=0.
-        with patch("atrium.adapters.QdrantClient") as mock_client_cls:
+        with patch("trovell.adapters.QdrantClient") as mock_client_cls:
             mock_client = MagicMock()
             mock_client.count.return_value = MagicMock(count=0)
             mock_client_cls.return_value = mock_client
-            from atrium.adapters import QdrantAdapter
+            from trovell.adapters import QdrantAdapter
             adapter = QdrantAdapter(host="stub", port=6333)
             assert adapter.collection_schema_version() == 0
 
     def test_search_includes_is_parent_false_for_legacy_payload(self):
         # A legacy point has no `is_parent` field. search() must still
         # return a hit dict (defaulting is_parent=False on the result).
-        with patch("atrium.adapters.QdrantClient") as mock_client_cls:
+        with patch("trovell.adapters.QdrantClient") as mock_client_cls:
             mock_client = MagicMock()
             mock_hit = MagicMock()
             mock_hit.id = "legacy-uuid"
@@ -497,7 +497,7 @@ class TestLegacyRecordsNoSchemaVersionField:
             }
             mock_client.query_points.return_value = _resp([mock_hit])
             mock_client_cls.return_value = mock_client
-            from atrium.adapters import QdrantAdapter
+            from trovell.adapters import QdrantAdapter
             adapter = QdrantAdapter(host="stub", port=6333)
             hits = adapter.search([0.0] * 4, top_k=5)
             assert len(hits) == 1
@@ -519,12 +519,12 @@ class TestReingestionSchemaVersionUpdates:
     def test_v0_to_v1_reingestion_flips_schema_version(self):
         # Simulate the schema_version change after re-ingest: no
         # matching point (v0 legacy), then one v1 point exists.
-        with patch("atrium.adapters.QdrantClient") as mock_client_cls:
+        with patch("trovell.adapters.QdrantClient") as mock_client_cls:
             mock_client = MagicMock()
             # First call: no v1 point (v0 legacy)
             mock_client.scroll.return_value = ([], None)
             mock_client_cls.return_value = mock_client
-            from atrium.adapters import QdrantAdapter
+            from trovell.adapters import QdrantAdapter
             adapter = QdrantAdapter(host="stub", port=6333)
             assert adapter.collection_schema_version() == 0
             # Simulate re-ingest: 1 v1 point now exists
@@ -535,11 +535,11 @@ class TestReingestionSchemaVersionUpdates:
         # Reverse direction. Mixed state is treated as v1 (a v1 point
         # wins), so flipping back requires the v1 points to be cleaned
         # up (which delete_stale_chunks handles).
-        with patch("atrium.adapters.QdrantClient") as mock_client_cls:
+        with patch("trovell.adapters.QdrantClient") as mock_client_cls:
             mock_client = MagicMock()
             mock_client.scroll.return_value = ([MagicMock()], None)
             mock_client_cls.return_value = mock_client
-            from atrium.adapters import QdrantAdapter
+            from trovell.adapters import QdrantAdapter
             adapter = QdrantAdapter(host="stub", port=6333)
             assert adapter.collection_schema_version() == 1
             # Re-ingest removed all v1 points: no match

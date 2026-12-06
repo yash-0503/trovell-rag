@@ -13,7 +13,7 @@ include .env.example
 include .env.docker
 
 # Type marker so mypy/PEP 561 understands the package.
-include atrium/py.typed
+include trovell/py.typed
 
 # Exclude dev/test/build artifacts from sdist.
 exclude .github

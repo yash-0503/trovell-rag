@@ -25,8 +25,8 @@ import os
 
 from fastapi.testclient import TestClient
 
-from atrium.main import app
-from atrium.models import ChunkRecord, SourceMetadata
+from trovell.main import app
+from trovell.models import ChunkRecord, SourceMetadata
 
 client = TestClient(app)
 

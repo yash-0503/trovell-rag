@@ -30,11 +30,11 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pytest
 
-from atrium.retrieval import (
+from tests.metrics import evidence_in_context
+from trovell.retrieval import (
     retrieve_and_rerank,
     retrieve_with_parent_resolution,
 )
-from tests.metrics import evidence_in_context
 
 # ---------------------------------------------------------------------------
 # Adapter stub — implements the unified-function contract.

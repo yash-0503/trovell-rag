@@ -1,5 +1,5 @@
 """
-atrium/corpus_index.py
+trovell/corpus_index.py
 
 The lexical (BM25) index over the whole corpus, and the rules for
 keeping it fresh enough to trust.
@@ -59,7 +59,7 @@ def build_bm25_index(chunks: List[Dict[str, Any]]):
     the dense ranker missed can still be returned with its text, page
     and heading path, without a second round-trip to the store.
     """
-    from atrium.bm25 import BM25Index
+    from trovell.bm25 import BM25Index
 
     index = BM25Index()
     for chunk in chunks:
@@ -111,7 +111,7 @@ class CorpusBm25Index:
     def _ttl_seconds(self) -> float:
         if self._ttl is not None:
             return float(self._ttl)
-        from atrium.config import env_float
+        from trovell.config import env_float
 
         return env_float("BM25_INDEX_TTL_SECONDS", 60.0)
 

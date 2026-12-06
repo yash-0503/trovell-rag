@@ -31,7 +31,7 @@ class ChunkRecord(BaseModel):
     # `is_parent` is False and `schema_version` is 0. Strategy E
     # (parent-child) populates these fields; the pipeline computes
     # is_parent and schema_version deterministically from child_ids
-    # and parent_id (see atrium/pipeline.py:_build_chunk_record).
+    # and parent_id (see trovell/pipeline.py:_build_chunk_record).
     parent_id: Optional[str] = None
     is_parent: bool = False
     child_ids: List[str] = Field(default_factory=list)

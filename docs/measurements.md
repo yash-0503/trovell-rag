@@ -5,8 +5,8 @@ what it was measured on. This file is where the numbers come from; the
 website fetches it and cannot quote anything that is not in it.
 
 The measurements are produced by `scripts/measure_performance.py`, which
-uses the production code paths — `atrium.pipeline.ingest_document` and
-`atrium.retrieval.retrieve_and_rerank` — because a number measured
+uses the production code paths — `trovell.pipeline.ingest_document` and
+`trovell.retrieval.retrieve_and_rerank` — because a number measured
 against a reimplementation of the product is a number about the
 reimplementation.
 
@@ -18,10 +18,10 @@ python scripts/measure_performance.py \
     --out docs/measurements.json
 ```
 
-## What Atrium costs
+## What Trovell costs
 
 **Machine:** Apple M4, 16 GB · Python 3.12.13 · **PDF backend:**
-pdfplumber (MIT) · **store:** SQLite (`atrium_local.db`) · **embedder:**
+pdfplumber (MIT) · **store:** SQLite (`trovell_local.db`) · **embedder:**
 bge-large, 1024-d, over HTTP at `http://localhost:11434/v1`
 
 | Measurement | Value |
@@ -57,7 +57,7 @@ model:
 
 | system | R@5 | 95% CI | parse | peak RSS |
 |---|---|---|---|---|
-| atrium | 0.700 | 0.594 – 0.799 | 88 s | 1016 MB |
+| trovell | 0.700 | 0.594 – 0.799 | 88 s | 1016 MB |
 | docling | 0.686 | 0.565 – 0.798 | 554 s | 3482 MB |
 | unstructured | 0.614 | 0.497 – 0.725 | 195 s | 855 MB |
 
@@ -65,7 +65,7 @@ Retrieval accuracy is on par with Docling: the difference is inside the
 noise band at this corpus size, and the report prints the interval
 rather than a number without one. The separation is in cost.
 
-These numbers come from the evaluation harness in the `atrium-benchmarks`
+These numbers come from the evaluation harness in the `trovell-benchmarks`
 repository, and so does everything behind them: the corpus, the
 questions, the scoring, and the commands to re-run it.
 
@@ -85,5 +85,5 @@ does, so it comes from the shipped chunker:
 ```bash
 python scripts/dump_chunk_packing.py \
     --document tests/parsing_fixtures/26_gov_docx/source.docx \
-    --out ../atrium-web/src/lib/chunk-packings.json
+    --out ../trovell-web/src/lib/chunk-packings.json
 ```

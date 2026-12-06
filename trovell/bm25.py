@@ -1,5 +1,5 @@
 r"""
-atrium/bm25.py
+trovell/bm25.py
 
 Pure-Python BM25 (Okapi) sparse retriever, used to compose hybrid
 (dense + sparse) retrieval in the experiment harness. No native deps,
@@ -229,7 +229,7 @@ class BM25Index:
     ) -> List[Tuple[str, float, Dict[str, Any]]]:
         """Same as `search` but each item also carries the per-doc
         metadata dict that was passed to `add_doc`. Used by the
-        hybrid fusion path in `atrium/retrieval.py` to construct a
+        hybrid fusion path in `trovell/retrieval.py` to construct a
         full hit shape (text, page_number, section_path, etc.)
         for BM25-only hits without a second lookup round-trip."""
         q_tokens = tokenize(query)

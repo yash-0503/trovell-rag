@@ -4,11 +4,11 @@ tests/test_container_corpus_shared.py
 Regression test for the container deployment writing to two corpora.
 
 The job queue and the corpus both have to live on the shared volume
-(`atrium-data:/data`). The queue was pinned there with `JOB_DB_PATH`.
+(`trovell-data:/data`). The queue was pinned there with `JOB_DB_PATH`.
 The corpus was not pinned at all: `LOCAL_DB_PATH` defaults to the
-*relative* name `atrium_local.db`, and a relative path is resolved
+*relative* name `trovell_local.db`, and a relative path is resolved
 against the working directory (`/app` in the container) unless
-`ATRIUM_DATA_DIR` says otherwise. The API and the worker each wrote to
+`TROVELL_DATA_DIR` says otherwise. The API and the worker each wrote to
 their own copy of the corpus, inside their own container layer, and
 nothing said so.
 
@@ -47,7 +47,7 @@ def _dockerfile_env() -> dict:
     """
     text = _DOCKERFILE.read_text()
     env = {}
-    for key in ("JOB_DB_PATH", "ATRIUM_DATA_DIR"):
+    for key in ("JOB_DB_PATH", "TROVELL_DATA_DIR"):
         match = re.search(rf"{key}=(\S+)", text)
         assert match, f"the image sets no {key}"
         env[key] = match.group(1)
@@ -68,7 +68,7 @@ def _env_docker() -> dict:
 
 def test_the_image_pins_the_corpus_to_the_shared_volume():
     env = _dockerfile_env()
-    assert env["ATRIUM_DATA_DIR"] == "/data", (
+    assert env["TROVELL_DATA_DIR"] == "/data", (
         "the image does not pin the corpus to the shared volume, so the "
         "local store resolves it against the working directory (/app) — "
         "the container's own writable layer, which the worker never sees"
@@ -79,7 +79,7 @@ def test_the_compose_env_file_pins_the_corpus_to_the_shared_volume():
     """compose's `env_file` overrides the image's `ENV`, so the env file
     has to carry the same value or it silently wins with something else."""
     env = _env_docker()
-    assert env.get("ATRIUM_DATA_DIR") == "/data", (
+    assert env.get("TROVELL_DATA_DIR") == "/data", (
         "compose overrides the image's environment with .env.docker, so "
         ".env.docker has to pin the corpus to the shared volume too"
     )
@@ -89,7 +89,7 @@ def test_the_corpus_and_the_job_queue_are_on_the_same_volume():
     """Both are files on the same mounted volume, so both containers see
     them — and a relative corpus path sees neither."""
     for name, env in (("image", _dockerfile_env()), ("compose", _env_docker())):
-        data_dir = env["ATRIUM_DATA_DIR"]
+        data_dir = env["TROVELL_DATA_DIR"]
         assert env["JOB_DB_PATH"].startswith(data_dir + "/"), (
             f"the {name} puts the job queue on {env['JOB_DB_PATH']} and the "
             f"corpus on {data_dir} — different volumes"
@@ -100,9 +100,9 @@ def test_both_services_mount_the_shared_volume():
     """The api and the worker each get the shared volume, and each get
     the same one."""
     text = _COMPOSE.read_text()
-    assert "atrium-data:/data" in text, "the shared volume is not mounted"
+    assert "trovell-data:/data" in text, "the shared volume is not mounted"
     # `api` and `worker` both inherit the anchor that carries it.
-    assert text.count("<<: *atrium-common") == 2, (
+    assert text.count("<<: *trovell-common") == 2, (
         "the api and the worker must both inherit the volume mount — one "
         "of them is not sharing the volume the other one is"
     )
@@ -118,7 +118,7 @@ def _container_env(monkeypatch, data_dir: Path) -> None:
     pointed at a temporary directory (the real one is `/data`).
 
     The *value* comes from the shipped files, not from this test, so
-    that removing `ATRIUM_DATA_DIR` from the image or from the env
+    that removing `TROVELL_DATA_DIR` from the image or from the env
     file breaks these tests too — which is the regression they exist
     for.
     """
@@ -127,12 +127,12 @@ def _container_env(monkeypatch, data_dir: Path) -> None:
     # compose's `env_file` overrides the image's `ENV`, so the env file
     # is what the containers actually run with; the image's value is the
     # fallback for a `docker run` of the image alone.
-    shipped = env.get("ATRIUM_DATA_DIR") or image.get("ATRIUM_DATA_DIR")
+    shipped = env.get("TROVELL_DATA_DIR") or image.get("TROVELL_DATA_DIR")
     assert shipped, (
         "the shipped container configuration pins no data directory, so the "
         "corpus resolves against the working directory"
     )
-    monkeypatch.setenv("ATRIUM_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("TROVELL_DATA_DIR", str(data_dir))
     monkeypatch.setenv("JOB_DB_PATH", env["JOB_DB_PATH"])
     # The shipped file selects qdrant — a service both containers reach
     # by name, so it has no corpus-path problem. The local store is the
@@ -144,19 +144,19 @@ def _container_env(monkeypatch, data_dir: Path) -> None:
 
 
 def test_a_relative_corpus_path_lands_on_the_shared_volume(monkeypatch, tmp_path):
-    """With `ATRIUM_DATA_DIR` set, the default corpus name resolves onto
+    """With `TROVELL_DATA_DIR` set, the default corpus name resolves onto
     the shared volume instead of the working directory."""
-    from atrium.config import data_path
+    from trovell.config import data_path
 
     _container_env(monkeypatch, tmp_path)
-    corpus = data_path("LOCAL_DB_PATH", "atrium_local.db")
+    corpus = data_path("LOCAL_DB_PATH", "trovell_local.db")
     assert corpus.parent == tmp_path, (
         f"the corpus resolved to {corpus}, which is not on the shared volume"
     )
 
 
 def test_the_api_and_the_worker_resolve_one_corpus(monkeypatch, tmp_path):
-    from atrium import main as main_module, worker as worker_module
+    from trovell import main as main_module, worker as worker_module
 
     _container_env(monkeypatch, tmp_path)
     monkeypatch.setattr(main_module, "_db", None)
@@ -173,8 +173,8 @@ def test_the_api_and_the_worker_resolve_one_corpus(monkeypatch, tmp_path):
 def test_a_document_the_worker_ingests_is_visible_to_the_api(monkeypatch, tmp_path):
     """The end-to-end consequence: the API must find what the worker
     wrote."""
-    from atrium import main as main_module, worker as worker_module
-    from atrium.models import ChunkRecord, SourceMetadata
+    from trovell import main as main_module, worker as worker_module
+    from trovell.models import ChunkRecord, SourceMetadata
 
     _container_env(monkeypatch, tmp_path)
     monkeypatch.setattr(main_module, "_db", None)
