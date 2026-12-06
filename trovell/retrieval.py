@@ -1,5 +1,5 @@
 """
-atrium/retrieval.py
+trovell/retrieval.py
 
 Shared retrieval + rerank + parent-child resolution. The single
 sequence used by the production path and the benchmark harness so the
@@ -40,7 +40,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional, Sequence
 
-from atrium.config import env_float
+from trovell.config import env_float
 
 log = logging.getLogger("ingest.retrieval")
 
@@ -143,7 +143,7 @@ def _should_consult_bm25(
         sparse ranker is effectively blind to those documents. Fusing
         a blind signal into a good dense ranking can only dilute it,
         so the sparse half is skipped for such a query. See
-        `atrium.bm25.contains_cjk`.
+        `trovell.bm25.contains_cjk`.
       - Zero candidates → True (no dense answer, BM25 is the only
         hope; `_hybrid_fuse` handles the empty-dense case).
       - One candidate → True. A single result has no defined
@@ -180,10 +180,10 @@ def _is_cjk_query(query_text: str) -> bool:
     """Is this query written in a script the sparse tokenizer can't read?
 
     Kept as a thin wrapper so the retrieval layer does not import the
-    BM25 module at module scope — `atrium.bm25` is cheap, but the
+    BM25 module at module scope — `trovell.bm25` is cheap, but the
     import graph here is deliberately lazy about the retrieval stack.
     """
-    from atrium.bm25 import contains_cjk
+    from trovell.bm25 import contains_cjk
 
     return contains_cjk(query_text)
 
@@ -214,7 +214,7 @@ def retrieve_and_rerank(
             `reranker` is None. Also tokenized for the BM25 sparse
             ranker when `bm25_index` is supplied.
         top_k: result count to return.
-        reranker: optional cross-encoder (`atrium.rerank_adapter`).
+        reranker: optional cross-encoder (`trovell.rerank_adapter`).
             When provided, the candidate set is widened to
             `max(top_k, candidate_k)` and the reranker scores all of
             it. The final truncation to `top_k` happens after the
@@ -234,7 +234,7 @@ def retrieve_and_rerank(
             truth: `stats["reranked"]` is True only if the
             cross-encoder really scored these results. A reranker that
             was built but then failed leaves it False.
-        bm25_index: optional `atrium.bm25.BM25Index` instance. When
+        bm25_index: optional `trovell.bm25.BM25Index` instance. When
             supplied, the function consults BM25 only when the
             confidence-gate heuristic decides dense retrieval is
             uncertain (see `_should_consult_bm25`). When the gate
@@ -674,7 +674,7 @@ def _apply_rerank(query_text, candidates, reranker):
     # Lazy import: rerank_adapter is heavy (it pulls sentence-transformers
     # for the local model); the /search path without rerank shouldn't
     # pay that import cost.
-    from atrium.rerank_adapter import RerankCandidate
+    from trovell.rerank_adapter import RerankCandidate
 
     try:
         rq = [

@@ -5,9 +5,9 @@ model in this process. The weights are downloaded on first use and
 cached — they are never bundled into the package, because a model is
 tens of megabytes and belongs on the machine, not in a wheel.
 
-    pip install "atrium-rag[local]"
+    pip install "trovell-rag[local]"
 
-With this in place, `atrium init` can configure a working product
+With this in place, `trovell init` can configure a working product
 with nothing else running: no Ollama, no API key, no server.
 
 The default model is `BAAI/bge-small-en-v1.5` — 384 dimensions, about
@@ -81,7 +81,7 @@ class FastEmbedEmbedder:
     # -- the embedder protocol -------------------------------------------
 
     def embed(self, texts: Sequence[str]) -> List[List[float]]:
-        from atrium.errors import AtriumSetupError
+        from trovell.errors import TrovellSetupError
 
         try:
             # fastembed returns a generator of arrays, which cannot be
@@ -89,20 +89,20 @@ class FastEmbedEmbedder:
             # checked or converted.
             vectors = list(self._get().embed(list(texts)))
             self._check_dimension(vectors)
-        except AtriumSetupError:
+        except TrovellSetupError:
             raise
         except Exception as exc:
-            raise AtriumSetupError(
+            raise TrovellSetupError(
                 f"The local embedder could not load {self.model_name}: {exc}",
                 hints=(
-                    "Install the extra: `pip install \"atrium-rag[local]\"`",
-                    "Or use an OpenAI-compatible endpoint instead: `atrium init`",
+                    "Install the extra: `pip install \"trovell-rag[local]\"`",
+                    "Or use an OpenAI-compatible endpoint instead: `trovell init`",
                 ),
             ) from exc
         return [[float(v) for v in vector] for vector in vectors]
 
     def _check_dimension(self, vectors: Sequence[Sequence[float]]) -> None:
-        from atrium.errors import AtriumSetupError
+        from trovell.errors import TrovellSetupError
 
         """The model's output must match the pinned dimension.
 
@@ -116,12 +116,12 @@ class FastEmbedEmbedder:
         expected = self.dimension
         actual = len(vectors[0])
         if expected and actual != expected:
-            raise AtriumSetupError(
+            raise TrovellSetupError(
                 f"{self.model_name} returned {actual} dimensions, but "
                 f"{expected} is pinned for it.",
                 hints=(
                     "Pin a different model, or update the dimension in "
-                    "atrium/local_embedder.py and in EMBED_DIM",
+                    "trovell/local_embedder.py and in EMBED_DIM",
                 ),
             )
 

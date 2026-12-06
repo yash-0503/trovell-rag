@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional
 
 import pytest
 
-from atrium.retrieval import (
+from trovell.retrieval import (
     DEDUP_FACTOR,
     MAX_CANDIDATE_FACTOR,
     collection_schema_version,

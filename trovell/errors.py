@@ -1,7 +1,7 @@
 """Errors that carry a way out.
 
 A missing service or an unset variable is a setup problem, not a bug,
-and it must never reach the user as a stack trace. `AtriumSetupError`
+and it must never reach the user as a stack trace. `TrovellSetupError`
 carries the message and the ways out; the CLI prints it and exits
 non-zero, and the API turns it into a clean startup failure.
 
@@ -12,10 +12,10 @@ from __future__ import annotations
 
 from typing import Dict, Iterable
 
-__all__ = ["AtriumSetupError", "NoReadableContentError"]
+__all__ = ["TrovellSetupError", "NoReadableContentError"]
 
 
-class AtriumSetupError(Exception):
+class TrovellSetupError(Exception):
     """Something is not set up, and here is how to set it up.
 
     `hints` are the ways out — usually two: start the thing, or use the
@@ -50,7 +50,7 @@ class NoReadableContentError(ValueError):
 
     It is a `ValueError` because that is what the API maps to 422,
     "the document could not be parsed". It is *not* an
-    `AtriumSetupError`, which maps to 503: the service is fine, the
+    `TrovellSetupError`, which maps to 503: the service is fine, the
     document is an unreadable scan, and telling the client to retry
     would be advice that never helps.
 

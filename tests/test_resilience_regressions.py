@@ -21,10 +21,10 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
-from atrium.adapters import build_store
-from atrium.models import ChunkRecord, SourceMetadata
-from atrium.pipeline import ingest_document, run_ingestion
-from atrium.universal_parser import ParsedElement, UniversalParser
+from trovell.adapters import build_store
+from trovell.models import ChunkRecord, SourceMetadata
+from trovell.pipeline import ingest_document, run_ingestion
+from trovell.universal_parser import ParsedElement, UniversalParser
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -38,8 +38,8 @@ def _element(text: str = "A paragraph of text.") -> ParsedElement:
 @pytest.fixture
 def app_with_mocks(monkeypatch):
     """The API with the parser, embedder and store replaced by stubs."""
-    from atrium.job_store import JobStore
-    from atrium.main import app
+    from trovell.job_store import JobStore
+    from trovell.main import app
 
     parser = MagicMock()
     parser.parse.return_value = [_element()]
@@ -55,19 +55,19 @@ def app_with_mocks(monkeypatch):
     db.upsert.return_value = None
     db.replace_chunks.return_value = None
 
-    monkeypatch.setattr("atrium.main.parser", parser)
-    monkeypatch.setattr("atrium.main.embedder", embedder)
-    monkeypatch.setattr("atrium.main.db", db)
-    monkeypatch.setattr("atrium.main.job_store", JobStore(db_path=":memory:"))
+    monkeypatch.setattr("trovell.main.parser", parser)
+    monkeypatch.setattr("trovell.main.embedder", embedder)
+    monkeypatch.setattr("trovell.main.db", db)
+    monkeypatch.setattr("trovell.main.job_store", JobStore(db_path=":memory:"))
     return app, parser, embedder, db
 
 
 @pytest.fixture
 def local_store(tmp_path):
     """A real local store, on a real file."""
-    from atrium.local_store import SqliteAdapter
+    from trovell.local_store import SqliteAdapter
 
-    store = SqliteAdapter(path=str(tmp_path / "atrium_local.db"))
+    store = SqliteAdapter(path=str(tmp_path / "trovell_local.db"))
     store.ensure_collection("documents", 8)
     return store
 
@@ -95,7 +95,7 @@ def test_the_api_and_the_worker_resolve_the_same_store(monkeypatch):
     """The worker used to build a Postgres adapter for the default
     SQLite configuration, so the two halves of the system wrote to
     different databases."""
-    from atrium import main as main_module, worker as worker_module
+    from trovell import main as main_module, worker as worker_module
 
     for kind, expected in (
         ("sqlite", "SqliteAdapter"),
@@ -120,10 +120,10 @@ def test_an_unknown_store_name_is_rejected_with_the_supported_values(monkeypatch
 
 
 def test_the_cli_resolves_the_same_store(monkeypatch):
-    from atrium import cli as cli_module
+    from trovell import cli as cli_module
 
     monkeypatch.setenv("VECTOR_DB", "sqlite")
-    monkeypatch.setenv("LOCAL_DB_PATH", "/tmp/atrium_cli_store_test.db")
+    monkeypatch.setenv("LOCAL_DB_PATH", "/tmp/trovell_cli_store_test.db")
     _, _, db = cli_module._build_runtime()
     assert type(db).__name__ == "SqliteAdapter"
 
@@ -149,7 +149,7 @@ def test_a_parser_crash_is_not_turned_into_a_placeholder_chunk():
 def test_a_crashed_parser_indexes_nothing(tmp_path):
     """The whole pipeline: a parser that crashes must leave the store
     empty and the job marked failed."""
-    from atrium.job_store import JobStore
+    from trovell.job_store import JobStore
 
     parser = MagicMock()
     parser.parse.side_effect = RuntimeError("the parser tripped over something")
@@ -179,9 +179,9 @@ def test_a_crashed_parser_indexes_nothing(tmp_path):
 
 
 def SqliteAdapterForTest(tmp_path):
-    from atrium.local_store import SqliteAdapter
+    from trovell.local_store import SqliteAdapter
 
-    store = SqliteAdapter(path=str(tmp_path / "atrium_local.db"))
+    store = SqliteAdapter(path=str(tmp_path / "trovell_local.db"))
     store.ensure_collection("documents", 8)
     store.chunk_count = lambda: len(store.search([0.0] * 8, top_k=1000))
     return store
@@ -206,11 +206,11 @@ def test_ingest_returns_422_when_the_document_cannot_be_parsed(app_with_mocks):
 
 def test_ingest_returns_503_when_the_embedder_is_unavailable(app_with_mocks):
     app, _, embedder, _ = app_with_mocks
-    from atrium.errors import AtriumSetupError
+    from trovell.errors import TrovellSetupError
 
-    embedder.embed.side_effect = AtriumSetupError(
+    embedder.embed.side_effect = TrovellSetupError(
         "The embedding endpoint at http://localhost:11434/v1 is not answering.",
-        hints=("Start it, or pick another endpoint: `atrium init`",),
+        hints=("Start it, or pick another endpoint: `trovell init`",),
     )
     client = TestClient(app)
     res = client.post(
@@ -291,7 +291,7 @@ def test_preview_keeps_the_status_of_a_rejected_upload(app_with_mocks):
 def test_chunk_ids_are_stable_for_the_same_document_and_strategy():
     """A random id meant that ingesting the same document twice left
     two copies of every chunk in the store."""
-    from atrium.smart_chunker import chunk_with_mode
+    from trovell.smart_chunker import chunk_with_mode
 
     elements = [_element("First paragraph."), _element("Second paragraph.")]
     first = chunk_with_mode(elements, doc_id="d1", file_name="f.md", mode="precise")
@@ -304,7 +304,7 @@ def test_chunk_ids_are_stable_for_the_same_document_and_strategy():
 
 def test_reingesting_the_same_document_does_not_duplicate_chunks(local_store):
     """Two ingests of one document must leave one version of it."""
-    from atrium.job_store import JobStore
+    from trovell.job_store import JobStore
 
     parser = MagicMock()
     parser.parse.return_value = [_element("A paragraph of text.")]
@@ -372,7 +372,7 @@ def test_common_vision_queue_does_not_retain_original_after_ocr():
 def test_concurrent_reingest_of_one_document_leaves_one_version(local_store):
     """Two ingests of the same document at the same time used to delete
     each other's chunks, leaving a mix of two versions."""
-    from atrium.job_store import JobStore
+    from trovell.job_store import JobStore
 
     parser = MagicMock()
     parser.parse.return_value = [_element("A paragraph of text.")]

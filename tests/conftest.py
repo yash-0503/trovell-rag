@@ -5,7 +5,7 @@ M0-3 (EMBED_MODEL pinning, 2026-10-10): enforce a single pinned
 embedder for every pytest run so a developer can't silently re-baseline
 the benchmark by setting EMBED_MODEL in their shell.
 
-The pinned value matches `atrium/embedder_config.py` — the production default
+The pinned value matches `trovell/embedder_config.py` — the production default
 embedder that ships with the API. Any other value is treated as a
 configuration error: pytest fails fast with a clear message rather
 than running the suite against a different embedding model and
@@ -23,8 +23,8 @@ downstream tests that read `os.environ['EMBED_MODEL']` (or
 
 Hermetic environment
 --------------------
-`atrium` loads `.env` into the process environment when it is imported.
-That is the fix that makes `uvicorn atrium.main:app` honour `API_KEY`
+`trovell` loads `.env` into the process environment when it is imported.
+That is the fix that makes `uvicorn trovell.main:app` honour `API_KEY`
 instead of serving an unauthenticated API — but it also means a
 developer's local `.env` can reach the test suite.
 
@@ -48,7 +48,7 @@ from unittest.mock import patch
 
 import pytest
 
-# Snapshot the shell environment before anything can import `atrium`.
+# Snapshot the shell environment before anything can import `trovell`.
 # Keys that appear later and are not in this snapshot came from a `.env`
 # file and are stripped in `pytest_configure`.
 _SHELL_ENV = dict(os.environ)
@@ -63,12 +63,12 @@ os.environ["RAG_INGEST_ENV"] = str(_REPO_ROOT / ".env.pytest-absent")
 def _strip_dotenv_leakage() -> None:
     """Remove settings that arrived from a `.env` file.
 
-    `atrium` merges `.env` into `os.environ` on import. Anything that
+    `trovell` merges `.env` into `os.environ` on import. Anything that
     was not in the shell snapshot came from a file, so it is removed
     here — the suite runs on the built-in defaults unless the operator
     exported something deliberately.
     """
-    from atrium.config import DEFAULTS
+    from trovell.config import DEFAULTS
 
     for key in list(DEFAULTS):
         if key not in _SHELL_ENV:
@@ -76,7 +76,7 @@ def _strip_dotenv_leakage() -> None:
 
 
 # M0-3 (2026-10-10): pinned production embedder. Must match
-# `atrium/embedder_config.py` (EMBED_MODEL default) so the test suite and the
+# `trovell/embedder_config.py` (EMBED_MODEL default) so the test suite and the
 # running server use the same model — otherwise baseline numbers
 # diverge silently between CI and the API a user deploys.
 #
@@ -117,7 +117,7 @@ def _enforce_embed_model_pin() -> None:
 
     raise pytest.UsageError(
         f"EMBED_MODEL is pinned to {PINNED_EMBED_MODEL!r} "
-        f"(matches atrium/embedder_config.py) so the test suite and the "
+        f"(matches trovell/embedder_config.py) so the test suite and the "
         f"production server use the same embedder. Got: {current!r}.\n\n"
         f"To run with the pinned value, leave EMBED_MODEL unset or:\n"
         f"    EMBED_MODEL={PINNED_EMBED_MODEL} pytest\n\n"
@@ -130,9 +130,9 @@ def _enforce_embed_model_pin() -> None:
 # pytest_configure runs once per pytest session, before any test
 # collection. This is the right place to enforce an env-var pin.
 def pytest_configure(config):
-    # Import atrium *after* the sentinel above is in place, so the
+    # Import trovell *after* the sentinel above is in place, so the
     # package's own `.env` load finds nothing.
-    import atrium  # noqa: F401
+    import trovell  # noqa: F401
 
     _strip_dotenv_leakage()
     _enforce_embed_model_pin()
@@ -153,20 +153,20 @@ def pytest_configure(config):
 # fixture via `@pytest.mark.no_register_vector_noop` if added.
 @pytest.fixture(autouse=True)
 def _no_op_register_vector():
-    with patch("atrium.adapters.register_vector", lambda conn: None):
+    with patch("trovell.adapters.register_vector", lambda conn: None):
         yield
 
 
 # Autouse across the whole suite: the reranker is a process-wide
 # singleton (one cross-encoder per process, not one per request — see
-# `atrium.rerank_adapter.get_cached_reranker`). That makes the cache
+# `trovell.rerank_adapter.get_cached_reranker`). That makes the cache
 # process state that leaks between tests: a test that stubs the
 # factory would otherwise be handed the adapter an earlier test
 # cached. Clearing it before each test keeps every test honest about
 # what it builds.
 @pytest.fixture(autouse=True)
 def _reset_reranker_cache():
-    from atrium.rerank_adapter import reset_reranker_cache
+    from trovell.rerank_adapter import reset_reranker_cache
 
     reset_reranker_cache()
     yield

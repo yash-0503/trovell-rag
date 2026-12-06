@@ -2,7 +2,7 @@
 job_store.py
 
 SQLite-backed job state, replacing the in-memory dict that previously lived
-in atrium/main.py. Persists across server restart, which is the difference
+in trovell/main.py. Persists across server restart, which is the difference
 between "demo" and "deployable" — without it, every restart silently
 loses the status of every in-flight or recent /ingest job.
 
@@ -15,7 +15,7 @@ payload and are never handed to a worker.
 **Queued jobs** (``POST /jobs``) are created with ``enqueue()``. They
 carry a payload (the document bytes plus the per-request options) and
 sit in ``pending`` until a worker claims one. This is the contract
-``atrium.worker`` has always assumed — it calls ``claim_next()`` and
+``trovell.worker`` has always assumed — it calls ``claim_next()`` and
 ``release_stale_claims()``, which did not exist until this rewrite.
 The four v0 contract tests in ``tests/test_v0_suite.py`` were the spec:
 ``POST /jobs`` returns 202 immediately with a job_id, rejects oversized
@@ -348,7 +348,7 @@ class JobStore:
         return self._row_to_dict(row)
 
     def list_jobs(self, limit: int = 50) -> List[dict]:
-        """Most recent jobs first. Used by `atrium doctor` / the CLI."""
+        """Most recent jobs first. Used by `trovell doctor` / the CLI."""
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?", (limit,)

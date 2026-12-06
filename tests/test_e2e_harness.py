@@ -30,8 +30,8 @@ from typing import Any
 
 import pytest
 
-from atrium.smart_chunker import chunk_elements
-from atrium.universal_parser import UniversalParser
+from trovell.smart_chunker import chunk_elements
+from trovell.universal_parser import UniversalParser
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 

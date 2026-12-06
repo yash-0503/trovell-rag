@@ -1,13 +1,13 @@
-"""Run eval_v2's 700 questions through ATRIUM'S OWN retrieval code.
+"""Run eval_v2's 700 questions through TROVELL'S OWN retrieval code.
 
 eval_v2 ships its own retriever (`eval_v2/retrieval/pipeline.py`). That
-means its R@5 measures what goes INTO the index, not how Atrium searches
+means its R@5 measures what goes INTO the index, not how Trovell searches
 it — and every retrieval bug (the `top_k` one, the two RRF
 implementations, the score semantics) is invisible to it.
 
 This harness closes that gap. It reuses eval_v2's corpus, questions,
 canonical text and scoring verbatim, and swaps ONLY the retriever for
-one that calls `atrium.retrieval.retrieve_and_rerank` — the function
+one that calls `trovell.retrieval.retrieve_and_rerank` — the function
 `/search` calls in production.
 
 Everything below is a scratch script. It modifies neither repo.
@@ -22,14 +22,14 @@ import time
 from collections import Counter
 from pathlib import Path
 
-# `import atrium` must resolve to atrium-rag, and `import eval_v2` to
+# `import trovell` must resolve to trovell-rag, and `import eval_v2` to
 # rag-ingest. They cannot both be first on sys.path: rag-ingest contains
-# a real `atrium/` package directory (a three-week-old copy), and a
-# directory on sys.path beats a package one level up. So atrium-rag goes
+# a real `trovell/` package directory (a three-week-old copy), and a
+# directory on sys.path beats a package one level up. So trovell-rag goes
 # first, and rag-ingest is imported by its own package path rather than
 # by being on sys.path.
 sys.path.insert(0, "/Users/yashsolanki/Desktop/rag-ingest")
-sys.path.insert(0, "/Users/yashsolanki/Desktop/atrium-rag")
+sys.path.insert(0, "/Users/yashsolanki/Desktop/trovell-rag")
 
 EV = Path("/Users/yashsolanki/Desktop/rag-ingest/eval_v2")
 ROOT = EV.parent
@@ -66,8 +66,8 @@ class CachingEmbedder:
         return [self._cache[t] for t in texts]
 
 
-class AtriumRetriever:
-    """A retriever that calls `atrium.retrieval.retrieve_and_rerank`.
+class TrovellRetriever:
+    """A retriever that calls `trovell.retrieval.retrieve_and_rerank`.
 
     It satisfies the same interface the harness's own Retriever does —
     `search(query, top_k) -> list[Passage]` — so eval_v2's scoring code
@@ -87,7 +87,7 @@ class AtriumRetriever:
         self._latencies = []
 
     def search(self, query: str, top_k=None):
-        from atrium.retrieval import retrieve_and_rerank
+        from trovell.retrieval import retrieve_and_rerank
 
         top_k = top_k or self.config.top_k
         started = time.perf_counter()
@@ -128,19 +128,19 @@ class AtriumRetriever:
         return passages
 
 
-def build_atrium_index(doc_ids, embedder, chunker="native", mode="hybrid",
+def build_trovell_index(doc_ids, embedder, chunker="native", mode="hybrid",
                        top_k=10, candidate_k=50, use_reranker=False):
     """The corpus, chunked and embedded, indexed in a real SqliteAdapter."""
     import tempfile
 
-    from atrium.local_store import SqliteAdapter
-    from atrium.models import ChunkRecord, SourceMetadata
+    from trovell.local_store import SqliteAdapter
+    from trovell.models import ChunkRecord, SourceMetadata
 
     specs = {s.doc_id: s for s in read_manifest(EV / "corpus_manifest.csv")}
     adapter = get_adapter("ours")
 
     index = Index(system="ours", chunker=chunker)
-    db = SqliteAdapter(os.path.join(tempfile.mkdtemp(), "atrium.db"))
+    db = SqliteAdapter(os.path.join(tempfile.mkdtemp(), "trovell.db"))
     records = []
 
     for doc_id in doc_ids:
@@ -227,7 +227,7 @@ def build_atrium_index(doc_ids, embedder, chunker="native", mode="hybrid",
 
     # A BM25 index over the same chunks, for the hybrid mode.
     bm25 = None
-    from atrium.bm25 import BM25Index
+    from trovell.bm25 import BM25Index
     bm25 = BM25Index()
     for c in index.chunks:
         bm25.add_doc(c.chunk_id, c.text or "", meta={
@@ -239,7 +239,7 @@ def build_atrium_index(doc_ids, embedder, chunker="native", mode="hybrid",
 
     reranker = None
     if use_reranker:
-        from atrium.rerank_adapter import build_reranker
+        from trovell.rerank_adapter import build_reranker
         reranker = build_reranker()
         if reranker is None:
             # A silently-missing reranker turns a reranked run into a
@@ -262,7 +262,7 @@ def build_atrium_index(doc_ids, embedder, chunker="native", mode="hybrid",
     config.min_score = 0.0
     config.bm25_index = bm25
 
-    index.retriever = AtriumRetriever(index.chunks, embedder, config,
+    index.retriever = TrovellRetriever(index.chunks, embedder, config,
                                       vectors=vectors, db=db, reranker=reranker)
     return index
 
@@ -275,7 +275,7 @@ def main():
     ap.add_argument("--chunker", default="native")
     ap.add_argument("--rerank", action="store_true")
     ap.add_argument("--limit", type=int, default=0)
-    ap.add_argument("--out", default="/tmp/atrium_audit/atrium_retrieval.json")
+    ap.add_argument("--out", default="/tmp/trovell_audit/trovell_retrieval.json")
     ap.add_argument("--compare", action="store_true",
                     help="also score the harness's own retriever on the same chunks")
     args = ap.parse_args()
@@ -289,10 +289,10 @@ def main():
     questions = read_questions(EV / "questions.jsonl")
     embedder = CachingEmbedder(build_embedder("ollama"))
 
-    print(f"building the index with ATRIUM's own pipeline "
+    print(f"building the index with TROVELL's own pipeline "
           f"({len(doc_ids)} docs, split={args.split})", flush=True)
     t0 = time.time()
-    index = build_atrium_index(doc_ids, embedder, chunker=args.chunker,
+    index = build_trovell_index(doc_ids, embedder, chunker=args.chunker,
                                mode=args.mode, use_reranker=args.rerank)
     print(f"  {len(index.chunks)} chunks, {len(index.failed)} failed, "
           f"{time.time()-t0:.0f}s", flush=True)
@@ -344,16 +344,16 @@ def main():
         print("=" * 70)
         print("SIDE BY SIDE — same chunks, same questions, same embedder")
         print("=" * 70)
-        print(f"  {'metric':16} {'harness':>12} {'atrium':>12} {'delta':>10}")
+        print(f"  {'metric':16} {'harness':>12} {'trovell':>12} {'delta':>10}")
         for k in ("recall_at_1", "recall_at_5", "recall_at_10", "mrr", "ndcg_at_10"):
             if k in metrics and k in hmetrics:
                 d = metrics[k] - hmetrics[k]
                 print(f"  {k:16} {hmetrics[k]:12.4f} {metrics[k]:12.4f} {d:+10.4f}")
         print(f"  {'harness labels':16} {hmetrics.get('failure_counts')}")
-        print(f"  {'atrium  labels':16} {metrics.get('failure_counts')}")
+        print(f"  {'trovell  labels':16} {metrics.get('failure_counts')}")
     print()
     print("=" * 70)
-    print(f"ATRIUM'S OWN RETRIEVER — split={args.split} mode={args.mode} "
+    print(f"TROVELL'S OWN RETRIEVER — split={args.split} mode={args.mode} "
           f"chunker={args.chunker} rerank={args.rerank}")
     print("=" * 70)
     for k in ("recall_at_1", "recall_at_5", "recall_at_10", "mrr", "ndcg_at_10"):

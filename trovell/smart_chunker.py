@@ -56,7 +56,7 @@ import uuid
 from dataclasses import dataclass, field, replace
 from typing import List, Optional
 
-from atrium.universal_parser import ParsedElement
+from trovell.universal_parser import ParsedElement
 
 log = logging.getLogger("ingest.chunker")
 
@@ -170,7 +170,7 @@ def _env_chunking_mode() -> str:
     value falls back to the built-in default rather than raising at
     import time: a typo in `.env` should not stop the service booting.
     """
-    from atrium.config import env_str
+    from trovell.config import env_str
 
     mode = env_str("CHUNKING_MODE", "balanced").strip().lower()
     if mode not in ("balanced", "precise", "context_rich", "auto"):
@@ -1090,7 +1090,7 @@ def _chunk_parent_child(elements: list[ParsedElement], doc_id: str,
     each parent's `child_ids` lists the children.
 
     The lab's retrieval layer (and `retrieve_and_rerank` in
-    `atrium/retrieval.py`) reads these fields to do parent resolution:
+    `trovell/retrieval.py`) reads these fields to do parent resolution:
     rank by child similarity, but expose the parent text in the
     response. This is the "context_rich" preset.
 
@@ -1120,7 +1120,7 @@ def _chunk_parent_child(elements: list[ParsedElement], doc_id: str,
         # the existing chunker can run on it. The structure-aware
         # rules (heading detection, atomic handling) will still fire
         # but in practice a parent is usually pure prose.
-        from atrium.universal_parser import ParsedElement
+        from trovell.universal_parser import ParsedElement
         pseudo_el = ParsedElement(
             text=parent.text,
             type="paragraph",
@@ -1266,7 +1266,7 @@ def _assign_deterministic_ids(chunks: list, doc_id: str, strategy: str) -> list:
         span = getattr(chunk, "char_span", (0, 0))
         digest = uuid.uuid5(
             uuid.NAMESPACE_URL,
-            f"atrium:{doc_id}:{strategy}:{index}:"
+            f"trovell:{doc_id}:{strategy}:{index}:"
             f"{getattr(chunk, 'content_hash', '')}:{span}",
         )
         mapping[chunk.chunk_id] = str(digest)

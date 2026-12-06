@@ -1,12 +1,12 @@
 """
-atrium/ui.py
+trovell/ui.py
 
-Terminal presentation for Atrium.
+Terminal presentation for Trovell.
 
 Design language: deep space, restrained. Slate and indigo with one cool
 gradient, thin glyphs, and motion that has a purpose:
 
-  * the ATRIUM wordmark warps in behind a leading edge of light, then a
+  * the TROVELL wordmark warps in behind a leading edge of light, then a
     diagonal sheen passes over it once; a faint three-layer starfield
     drifts past (stars slide *behind* the letters);
   * prompts are arrow-key driven: select, multiselect, review card;
@@ -120,12 +120,12 @@ def _quiet_input():
 # ---------------------------------------------------------------------------
 
 _GLYPHS = {
-    "A": [" ███ ", "█   █", "█████", "█   █", "█   █"],
     "T": ["█████", "  █  ", "  █  ", "  █  ", "  █  "],
     "R": ["████ ", "█   █", "████ ", "█  █ ", "█   █"],
-    "I": ["█████", "  █  ", "  █  ", "  █  ", "█████"],
-    "U": ["█   █", "█   █", "█   █", "█   █", " ███ "],
-    "M": ["█   █", "██ ██", "█ █ █", "█   █", "█   █"],
+    "O": [" ███ ", "█   █", "█   █", "█   █", " ███ "],
+    "V": ["█   █", "█   █", "█   █", " █ █ ", "  █  "],
+    "E": ["█████", "█    ", "████ ", "█    ", "█████"],
+    "L": ["█    ", "█    ", "█    ", "█    ", "█████"],
 }
 
 # (cells per tick, glyph, colour): far, mid, near. Slower = further away.
@@ -149,7 +149,7 @@ def _wordmark_rows(word: str, gap: int = 1) -> List[str]:
 class _Sky:
     """The wordmark, its shadow, and a drifting starfield."""
 
-    def __init__(self, word: str = "ATRIUM", seed: int = 5) -> None:
+    def __init__(self, word: str = "TROVELL", seed: int = 5) -> None:
         self.rows = _wordmark_rows(word)
         self.w = len(self.rows[0])
         self.cw = self.w + _LEFT + _RIGHT
@@ -224,13 +224,13 @@ def brand(
     version: str = "",
     animate: bool = False,
 ) -> None:
-    """Print the ATRIUM banner (animated when animate=True and allowed)."""
+    """Print the TROVELL banner (animated when animate=True and allowed)."""
     if not console.is_terminal or os.environ.get("NO_BANNER"):
         return
 
     sky = _Sky()
     if console.width < sky.cw:
-        console.print(gradient_text("ATRIUM", bold=True))
+        console.print(gradient_text("TROVELL", bold=True))
     elif animate and _animations_ok(console):
         total, reveal_frames = 34, 20
         with _quiet_input(), Live(
@@ -296,7 +296,7 @@ def _register_spinners() -> None:
     try:
         from rich._spinners import SPINNERS
 
-        SPINNERS["atrium_orbit"] = {
+        SPINNERS["trovell_orbit"] = {
             "interval": 100,
             "frames": ["◜", "◠", "◝", "◞", "◡", "◟"],
         }
@@ -310,7 +310,7 @@ _register_spinners()
 def space_status(console: Console, message: str):
     """`with space_status(console, "Ingesting…"):` — a quiet orbit spinner."""
     try:
-        return console.status(message, spinner="atrium_orbit", spinner_style=ACCENT)
+        return console.status(message, spinner="trovell_orbit", spinner_style=ACCENT)
     except Exception:
         return console.status(message)
 

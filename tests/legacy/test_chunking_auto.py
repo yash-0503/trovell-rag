@@ -34,7 +34,7 @@ Run: pytest tests/test_chunking_auto.py -v
 
 from __future__ import annotations
 
-from atrium.smart_chunker import (
+from trovell.smart_chunker import (
     _AUTO_CODE_HEAVY_FRAC,
     _AUTO_LONG_PROSE_CHARS,
     _AUTO_LONG_PROSE_FRAC,
@@ -44,7 +44,7 @@ from atrium.smart_chunker import (
     chunk_auto,
     chunk_with_mode,
 )
-from atrium.universal_parser import ParsedElement
+from trovell.universal_parser import ParsedElement
 
 # ---------------------------------------------------------------------------
 # Fixtures — synthetic ParsedElement streams shaped to trip / not-trip

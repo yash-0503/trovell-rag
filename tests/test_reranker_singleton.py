@@ -32,8 +32,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from atrium import rerank_adapter
-from atrium.rerank_adapter import (
+from trovell import rerank_adapter
+from trovell.rerank_adapter import (
     LocalBgeReranker,
     RerankCandidate,
     get_cached_reranker,
@@ -315,8 +315,8 @@ def client(monkeypatch):
 
     from fastapi.testclient import TestClient
 
-    from atrium.job_store import JobStore
-    from atrium.main import app
+    from trovell.job_store import JobStore
+    from trovell.main import app
 
     monkeypatch.setenv("HYBRID_ENABLED", "0")
 
@@ -341,9 +341,9 @@ def client(monkeypatch):
     db.search_children.return_value = db.search.return_value
     db.retrieve_parents.return_value = {}
 
-    monkeypatch.setattr("atrium.main.embedder", embedder)
-    monkeypatch.setattr("atrium.main.db", db)
-    monkeypatch.setattr("atrium.main.job_store", JobStore(db_path=":memory:"))
+    monkeypatch.setattr("trovell.main.embedder", embedder)
+    monkeypatch.setattr("trovell.main.db", db)
+    monkeypatch.setattr("trovell.main.job_store", JobStore(db_path=":memory:"))
     return TestClient(app)
 
 
@@ -384,7 +384,7 @@ class TestSearchEndpoint:
 
         # `count_chunks` is called by the handler directly — on the
         # event loop thread. The factory runs in `asyncio.to_thread`.
-        from atrium.main import _get_db
+        from trovell.main import _get_db
 
         def _count_chunks():
             threads["loop"] = threading.get_ident()

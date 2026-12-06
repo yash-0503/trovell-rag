@@ -15,18 +15,18 @@ from pathlib import Path
 import fitz
 import pytest
 
-from atrium.job_store import JobStore
-from atrium.smart_chunker import _split_sentences, chunk_elements
-from atrium.universal_parser import ParsedElement, UniversalParser
+from trovell.job_store import JobStore
+from trovell.smart_chunker import _split_sentences, chunk_elements
+from trovell.universal_parser import ParsedElement, UniversalParser
 
 # The document this test was written against. It is not in the repo
 # (it is a local file), so the test skips unless the path is pointed at
-# one — via $ATRIUM_DEV_EXAMPLE_PDF, or by dropping a file with this
+# one — via $TROVELL_DEV_EXAMPLE_PDF, or by dropping a file with this
 # name next to the tests directory. The absolute path that used to be
 # hardcoded here was the developer's home directory and leaked into
 # the public history.
 DEV_EXAMPLE_PDF = Path(
-    os.environ.get("ATRIUM_DEV_EXAMPLE_PDF")
+    os.environ.get("TROVELL_DEV_EXAMPLE_PDF")
     or (Path(__file__).resolve().parent / "dev-example.pdf")
 )
 

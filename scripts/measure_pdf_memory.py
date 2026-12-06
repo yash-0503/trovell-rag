@@ -5,7 +5,7 @@ measure_pdf_memory.py
 Measure what a PDF costs to parse, in peak RSS.
 
     python scripts/measure_pdf_memory.py path/to/document.pdf
-    python scripts/measure_pdf_memory.py --corpus ~/atrium-benchmarks/tests/benchmarks/fixtures
+    python scripts/measure_pdf_memory.py --corpus ~/trovell-benchmarks/tests/benchmarks/fixtures
 
 The PDF used to be parsed in full before any of it was returned: the
 library kept a dict for every character of every page, and the parser
@@ -18,7 +18,7 @@ This script reports three numbers per document:
     peak MB         the highest RSS the process reached during it
     resident MB     the RSS it settles at afterwards
 
-It uses the production path — `atrium.universal_parser.UniversalParser`
+It uses the production path — `trovell.universal_parser.UniversalParser`
 — because a number measured against a reimplementation of the parser
 is a number about the reimplementation.
 
@@ -88,9 +88,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     if args.backend:
-        os.environ["ATRIUM_PDF_BACKEND"] = args.backend
+        os.environ["TROVELL_PDF_BACKEND"] = args.backend
 
-    from atrium.universal_parser import UniversalParser
+    from trovell.universal_parser import UniversalParser
 
     if args.corpus:
         documents = collect_documents(Path(args.corpus).expanduser(), args.limit)

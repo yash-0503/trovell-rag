@@ -29,8 +29,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from atrium.rerank_adapter import LocalBgeReranker
-from atrium.retrieval import retrieve_and_rerank
+from trovell.rerank_adapter import LocalBgeReranker
+from trovell.retrieval import retrieve_and_rerank
 
 # ---------------------------------------------------------------------------
 # Test doubles
@@ -248,8 +248,8 @@ class TestSearchEndpointReturnsTopK:
 
         from fastapi.testclient import TestClient
 
-        from atrium.job_store import JobStore
-        from atrium.main import app
+        from trovell.job_store import JobStore
+        from trovell.main import app
 
         monkeypatch.setenv("HYBRID_ENABLED", "0")
 
@@ -267,22 +267,22 @@ class TestSearchEndpointReturnsTopK:
         db.search.return_value = db.search_children.return_value
         db.retrieve_parents.return_value = {}
 
-        monkeypatch.setattr("atrium.main.embedder", embedder)
-        monkeypatch.setattr("atrium.main.db", db)
-        monkeypatch.setattr("atrium.main.job_store", JobStore(db_path=":memory:"))
+        monkeypatch.setattr("trovell.main.embedder", embedder)
+        monkeypatch.setattr("trovell.main.db", db)
+        monkeypatch.setattr("trovell.main.job_store", JobStore(db_path=":memory:"))
 
         # The endpoint asks the process-wide cache for a reranker.
         # Seed the cache with a real adapter carrying an injected
         # model, so the adapter's own truncation semantics are what
         # run — not a stub's idea of them.
-        from atrium.rerank_adapter import reset_reranker_cache
+        from trovell.rerank_adapter import reset_reranker_cache
 
         reset_reranker_cache()
 
         def _stub_reranker(force: bool = False):
             return _reranker()
 
-        monkeypatch.setattr("atrium.rerank_adapter.build_reranker", _stub_reranker)
+        monkeypatch.setattr("trovell.rerank_adapter.build_reranker", _stub_reranker)
         yield TestClient(app)
         reset_reranker_cache()
 

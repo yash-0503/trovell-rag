@@ -3,7 +3,7 @@ ocr_adapter.py
 
 Optional, opt-in OCR adapters for scanned pages and image-only documents.
 The rest of the system runs fine without this — users can install
-`atrium-rag[ocr]` (and the host-side Tesseract binary) anytime.
+`trovell-rag[ocr]` (and the host-side Tesseract binary) anytime.
 
 Two providers, selected by the ``OCR_PROVIDER`` env var:
 
@@ -20,7 +20,7 @@ Both implement the OcrAdapterProtocol from universal_parser.py:
     health() -> bool
 
 Use :func:`build_ocr_adapter` to construct the right one from the
-environment; it is what `atrium.main`, `atrium.worker` and the CLI all
+environment; it is what `trovell.main`, `trovell.worker` and the CLI all
 call, so the three entry points cannot disagree about which provider
 is in play.
 
@@ -85,13 +85,13 @@ class TesseractOCRAdapter:
         except ImportError as exc:
             raise RuntimeError(
                 "pytesseract is required for OCR. Install with: "
-                "pip install \"atrium-rag[ocr]\""
+                "pip install \"trovell-rag[ocr]\""
             ) from exc
 
         if tesseract_cmd:
             pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
         else:
-            from atrium.config import env_str
+            from trovell.config import env_str
 
             configured = env_str("TESSERACT_CMD")
             if configured:
@@ -201,7 +201,7 @@ class RapidOCRAdapter:
         except ImportError as exc:
             raise RuntimeError(
                 "rapidocr-onnxruntime is required for OCR_PROVIDER=rapidocr. "
-                "Install with: pip install atrium-rag[ocr]"
+                "Install with: pip install trovell-rag[ocr]"
             ) from exc
 
         if lang and lang.strip().lower() not in self.SUPPORTED_LANGS:
@@ -222,7 +222,7 @@ class RapidOCRAdapter:
         # the process down with a segfault. OCR is not throughput
         # critical on a page, so the sessions are pinned to a small
         # number of threads.
-        threads = max(1, int(os.environ.get("ATRIUM_OCR_THREADS", "2")))
+        threads = max(1, int(os.environ.get("TROVELL_OCR_THREADS", "2")))
         try:
             self._engine = RapidOCR(
                 det_intra_op_num_threads=threads,
@@ -235,7 +235,7 @@ class RapidOCRAdapter:
         except Exception as exc:
             raise RuntimeError(
                 f"RapidOCR failed to initialize ({type(exc).__name__}: {exc}). "
-                "Reinstall with: pip install --force-reinstall atrium-rag[ocr]"
+                "Reinstall with: pip install --force-reinstall trovell-rag[ocr]"
             ) from exc
 
         self.lang = lang
@@ -288,7 +288,7 @@ def build_ocr_adapter(
     unknown or its dependencies are missing — the caller decides
     whether that is fatal (the API) or a warning (the worker).
     """
-    from atrium.config import env_str
+    from trovell.config import env_str
 
     chosen = (provider or env_str("OCR_PROVIDER") or "tesseract").strip().lower()
     language = lang or env_str("OCR_LANG") or "eng"
@@ -310,7 +310,7 @@ def probe_ocr(
     lang: Optional[str] = None,
     tesseract_cmd: Optional[str] = None,
 ) -> Tuple[bool, str]:
-    from atrium.config import env_str
+    from trovell.config import env_str
 
     chosen = (provider or env_str("OCR_PROVIDER") or "tesseract").strip().lower()
     language = lang or env_str("OCR_LANG") or "eng"

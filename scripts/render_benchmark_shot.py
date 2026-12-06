@@ -77,7 +77,7 @@ def build_lines(headline: dict) -> list:
     config = headline.get("configuration", {})
 
     lines.append((
-        f"atrium benchmark — {headline.get('documents', '?')} documents · "
+        f"trovell benchmark — {headline.get('documents', '?')} documents · "
         f"{headline.get('questions', '?')} questions",
         BLUE,
     ))
@@ -105,7 +105,7 @@ def build_lines(headline: dict) -> list:
 
     for system in headline.get("systems", []):
         low, high = (system.get("recall_at_5_ci") or [0.0, 0.0])[:2]
-        colour = GREEN if system.get("name") == "atrium" else FG
+        colour = GREEN if system.get("name") == "trovell" else FG
         lines.append((
             f"{system['name']:<{name_w}} {system['recall_at_5']:>6.3f} "
             f"[{low:>6.3f},{high:>6.3f}] {system['recall_at_10']:>6.3f} "
@@ -127,7 +127,7 @@ def build_lines(headline: dict) -> list:
     return lines
 
 
-def render(lines, out_path: Path, title: str = "atrium — benchmark") -> Path:
+def render(lines, out_path: Path, title: str = "trovell — benchmark") -> Path:
     font = _load_font()
 
     # Measure the widest line.

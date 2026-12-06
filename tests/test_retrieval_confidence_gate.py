@@ -38,7 +38,7 @@ from typing import Any, Dict, List, Optional
 
 import pytest
 
-from atrium.retrieval import (
+from trovell.retrieval import (
     DENSE_MIN_SCORE,
     _should_consult_bm25,
     retrieve_and_rerank,
@@ -184,7 +184,7 @@ class TestThresholdDirection:
         # Default: gap=0.05, top1=0.80 (>= 0.55) → confident → no consult
         assert _should_consult_bm25(candidates, _StubBM25()) is False
         # Raise gap slightly: same candidates now NOT confident
-        monkeypatch.setattr("atrium.retrieval.DENSE_CONFIDENT_GAP", 0.06)
+        monkeypatch.setattr("trovell.retrieval.DENSE_CONFIDENT_GAP", 0.06)
         assert _should_consult_bm25(candidates, _StubBM25()) is True
 
     def test_raising_min_score_routes_more_to_hybrid(self, monkeypatch):
@@ -193,7 +193,7 @@ class TestThresholdDirection:
         candidates = [_child("c1", 0.55), _child("c2", 0.20)]
         # Wide gap (0.35 ≥ 0.05), top1=0.55 (≥ 0.55) → confident.
         assert _should_consult_bm25(candidates, _StubBM25()) is False
-        monkeypatch.setattr("atrium.retrieval.DENSE_MIN_SCORE", 0.56)
+        monkeypatch.setattr("trovell.retrieval.DENSE_MIN_SCORE", 0.56)
         # Now top1 < min → not confident → consult.
         assert _should_consult_bm25(candidates, _StubBM25()) is True
 
@@ -202,7 +202,7 @@ class TestThresholdDirection:
         # (gap < 0.05). Lower gap to 0.005 → 0.01 ≥ 0.005 → confident.
         candidates = [_child("c1", 0.80), _child("c2", 0.79)]
         assert _should_consult_bm25(candidates, _StubBM25()) is True
-        monkeypatch.setattr("atrium.retrieval.DENSE_CONFIDENT_GAP", 0.005)
+        monkeypatch.setattr("trovell.retrieval.DENSE_CONFIDENT_GAP", 0.005)
         assert _should_consult_bm25(candidates, _StubBM25()) is False
 
 

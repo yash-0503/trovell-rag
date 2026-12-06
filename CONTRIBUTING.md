@@ -6,8 +6,8 @@ Thanks for taking a look. This is a small library, so the bar is mostly
 ## Set up
 
 ```bash
-git clone https://github.com/yash-0503/atrium-rag
-cd atrium-rag
+git clone https://github.com/yash-0503/trovell-rag
+cd trovell-rag
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 ```
@@ -28,8 +28,8 @@ It runs the same checks CI runs, in order:
 
 ```bash
 pytest tests/ -q          # the unit suite
-ruff check atrium tests scripts
-mypy atrium               # advisory: it reports, it does not fail
+ruff check trovell tests scripts
+mypy trovell               # advisory: it reports, it does not fail
 make build                # wheel + sdist, then twine check
 ```
 
@@ -77,8 +77,8 @@ what "does the test prove it" means.
 
 ## The parser
 
-The parsing heuristics live in `atrium/universal_parser.py`, the chunking
-strategies in `atrium/smart_chunker.py`. Both are the parts of the system
+The parsing heuristics live in `trovell/universal_parser.py`, the chunking
+strategies in `trovell/smart_chunker.py`. Both are the parts of the system
 that most need care, because both are tuned against documents rather than
 against tests: a change that looks right on one PDF is often wrong on the
 next one. If you touch either, say which documents you checked it against.
@@ -86,7 +86,7 @@ next one. If you touch either, say which documents you checked it against.
 ## The benchmark
 
 The evaluation harness, the corpus and the results live in a separate
-repository, `atrium-benchmarks`, so that the numbers can be reproduced
+repository, `trovell-benchmarks`, so that the numbers can be reproduced
 independently of the library. A change to the parser or the chunker
 invalidates the published numbers; say so in the pull request, and the
 harness has to be re-run before they are re-published.

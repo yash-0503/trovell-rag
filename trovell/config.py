@@ -1,7 +1,7 @@
 """
-atrium/config.py
+trovell/config.py
 
-One resolver for every environment variable atrium understands, and one
+One resolver for every environment variable trovell understands, and one
 place that decides which value wins when a variable is set in more than
 one place.
 
@@ -23,8 +23,8 @@ code, not inferred:
 1. **``.env`` was ignored by uvicorn.** There is no ``python-dotenv``
    dependency anywhere in the project, so an operator who set
    ``API_KEY`` in ``.env`` and then started the server with
-   ``uvicorn atrium.main:app`` got a server with **no authentication on
-   any route except ``/health``**. ``atrium serve`` appeared to work
+   ``uvicorn trovell.main:app`` got a server with **no authentication on
+   any route except ``/health``**. ``trovell serve`` appeared to work
    only because it copied the file into ``os.environ`` by hand;
    ``docker compose`` worked only because compose injects ``env_file:``.
    Every other entry point was wide open.
@@ -33,12 +33,12 @@ code, not inferred:
    ``EMBED_BASE_URL`` had four — ``host.docker.internal:11434`` in
    ``embedder_config.py`` and ``worker.py``, ``http://localhost:11434``
    in ``main.py`` and the CLI. ``QDRANT_HOST`` had two — ``qdrant`` and
-   ``localhost``. So ``atrium doctor`` probed ``localhost`` while the
+   ``localhost``. So ``trovell doctor`` probed ``localhost`` while the
    server connected to ``qdrant``: doctor could report "unreachable"
    against a perfectly healthy deployment.
 
-3. **``atrium doctor`` lied about ``API_KEY``.** Doctor imported
-   ``atrium.security``, which read ``os.getenv("API_KEY")`` at *import*
+3. **``trovell doctor`` lied about ``API_KEY``.** Doctor imported
+   ``trovell.security``, which read ``os.getenv("API_KEY")`` at *import*
    time. Doctor never loaded ``.env``, so it reported "API_KEY is
    empty" no matter what the operator had configured.
 
@@ -86,7 +86,7 @@ __all__ = [
 
 
 # ---------------------------------------------------------------------------
-# Defaults — the single source of truth for every env var atrium reads.
+# Defaults — the single source of truth for every env var trovell reads.
 #
 # Keys are UPPER_SNAKE env var names; values are strings, because that is
 # what the environment holds. Typed accessors convert on read.
@@ -120,7 +120,7 @@ DEFAULTS: Dict[str, str] = {
     # in-process ONNX embedder from the `local` extra.
     "EMBED_PROVIDER": "http",
     # -- local store -------------------------------------------------------
-    "LOCAL_DB_PATH": "atrium_local.db",
+    "LOCAL_DB_PATH": "trovell_local.db",
     # "bge-large" is the tag Ollama resolves. "bge-large-en-v1.5" — the
     # name in the original code — is not in Ollama's registry, so the
     # default pointed at a model that could never be pulled.
@@ -183,11 +183,11 @@ DEFAULTS: Dict[str, str] = {
     "WORKER_JOB_TIMEOUT": "0",
     # -- misc --------------------------------------------------------------
     "LOG_LEVEL": "INFO",
-    # The address `atrium serve` binds. Loopback by default: a fresh
+    # The address `trovell serve` binds. Loopback by default: a fresh
     # install should not expose an unauthenticated ingest endpoint to
-    # the network. Set ATRIUM_BIND=0.0.0.0, or pass `--host 0.0.0.0`,
+    # the network. Set TROVELL_BIND=0.0.0.0, or pass `--host 0.0.0.0`,
     # to serve beyond this machine on purpose.
-    "ATRIUM_BIND": "127.0.0.1",
+    "TROVELL_BIND": "127.0.0.1",
     # Ceilings on what one document may cost. A 100 MB upload is a
     # legal request, but it can be ten thousand pages, and every page
     # becomes chunks, and every chunk becomes a 4 KB vector held in
@@ -210,7 +210,7 @@ DEFAULTS: Dict[str, str] = {
     # processes with different working directories would otherwise use
     # different job stores and different corpora, and nothing would say
     # so. Set this to one directory and both agree.
-    "ATRIUM_DATA_DIR": "",
+    "TROVELL_DATA_DIR": "",
     # The retrieval lab keeps a document's chunks and their embeddings in
     # memory, one session at a time. These bound that: a document with
     # more chunks than the per-session cap is truncated, and the oldest
@@ -303,8 +303,8 @@ def load_env_file(
     surprised by a stale ``.env`` overwriting it.
 
     Keys already sourced from a *previous* ``.env`` load are refreshed.
-    That is what lets ``atrium doctor --env /other/.env`` point at a
-    different file than the one ``atrium`` auto-loaded at import,
+    That is what lets ``trovell doctor --env /other/.env`` point at a
+    different file than the one ``trovell`` auto-loaded at import,
     without the shell losing its precedence.
 
     Returns the parsed file contents (empty dict when the file is
@@ -330,11 +330,11 @@ def load_env_file(
 def data_dir() -> Path:
     """The directory the local files live in.
 
-    `ATRIUM_DATA_DIR` when it is set, otherwise the process's working
+    `TROVELL_DATA_DIR` when it is set, otherwise the process's working
     directory. The API and the worker must agree on this: they share
     the job queue and (with the local store) the corpus.
     """
-    raw = env_str("ATRIUM_DATA_DIR")
+    raw = env_str("TROVELL_DATA_DIR")
     if raw:
         return Path(raw).expanduser().resolve()
     return Path.cwd()
@@ -466,7 +466,7 @@ class Settings:
     qdrant_host: str = "localhost"
     qdrant_port: int = 6333
     pg_conn: str = "postgresql://user:pass@pgvector:5432/db"
-    local_db_path: str = "atrium_local.db"
+    local_db_path: str = "trovell_local.db"
 
     # embeddings / provider
     embed_base_url: str = "http://localhost:11434/v1"
@@ -577,7 +577,7 @@ def get_settings() -> Settings:
 def redacted_settings(settings: Optional[Settings] = None) -> Dict[str, Any]:
     """Return the settings as a dict with secret values masked.
 
-    Used by ``atrium doctor`` and ``atrium configure --show`` so a
+    Used by ``trovell doctor`` and ``trovell configure --show`` so a
     support transcript never contains a live token.
     """
     current = settings or get_settings()

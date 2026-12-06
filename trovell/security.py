@@ -1,18 +1,18 @@
 """
-atrium/security.py
+trovell/security.py
 
 HTTP-layer security: upload size cap, MIME allowlist, bearer-token
 auth, stack-trace redaction. All knobs are env-driven (see
 `.env.example`). Fails closed when API_KEY is non-empty: every
 endpoint except /health and /visualize requires Bearer auth.
 
-Every setting is read **live** through `atrium.config` rather than
+Every setting is read **live** through `trovell.config` rather than
 snapshotted at import time. That matters for two reasons:
 
-  - `.env` is loaded into the process environment when `atrium` is
+  - `.env` is loaded into the process environment when `trovell` is
     imported, so a value written there is visible here — but only if we
     read it after that point.
-  - `atrium doctor` imports this module to report the operator's
+  - `trovell doctor` imports this module to report the operator's
     security posture. When the values were module-level constants
     captured at import, doctor ran in a process that had not loaded
     `.env` yet and therefore reported "API_KEY is empty" for every
@@ -28,7 +28,7 @@ from typing import List, Optional, Set
 
 from fastapi import HTTPException, Request, status
 
-from atrium.config import env_bool, env_int, env_str
+from trovell.config import env_bool, env_int, env_str
 
 log = logging.getLogger("ingest.security")
 
@@ -161,7 +161,7 @@ def require_api_key_if_configured(request: Request) -> None:
     Raises 401 when API_KEY is set and the bearer token doesn't match.
 
     Imported into route signatures as `dependencies=[Depends(require_api_key_if_configured)]`
-    or wrapped as middleware (see atrium/main.py). The middleware form is
+    or wrapped as middleware (see trovell/main.py). The middleware form is
     used so /health and /visualize stay open without per-route opt-outs.
     """
     expected = api_key()
@@ -214,18 +214,18 @@ def log_redacted_traceback(exc: BaseException, where: str) -> None:
 # never called: the HTTP API takes uploads, not paths, and the CLI
 # runs as the operator and may legitimately be pointed anywhere on
 # their own disk. Confining the CLI to the working directory would
-# break `atrium ingest ~/Documents/papers`, and a guard that is never
+# break `trovell ingest ~/Documents/papers`, and a guard that is never
 # applied protects nothing. The traversal risk that *was* real — the
 # CLI's file walk following a symlinked directory out of the tree it
 # was pointed at — is fixed where it belongs, in the walk itself
-# (`atrium/cli.py::_walk_files`).
+# (`trovell/cli.py::_walk_files`).
 
 
 # Diagnostics
 
 
 def diagnostics() -> List[str]:
-    """Return human-readable notes for `atrium doctor`. Helps the
+    """Return human-readable notes for `trovell doctor`. Helps the
     operator spot a permissive security posture before deploying."""
     notes: List[str] = []
     if not api_key():

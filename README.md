@@ -1,17 +1,19 @@
-# Atrium
+# Trovell
+
+![Trovell](docs/images/trovell.png)
 
 **Put a folder of PDFs, Word documents and spreadsheets somewhere, and ask it questions in plain language.**
 
-Atrium reads a document into its structure, cuts it into chunks that keep
+Trovell reads a document into its structure, cuts it into chunks that keep
 that structure attached, embeds those chunks, and stores them in a vector
 database. A later question finds the paragraph that answers it — and the
 page it came from.
 
 ```bash
-pip install atrium-rag
+pip install trovell-rag
 ```
 
-![atrium benchmark: R@5 0.700 on 23 documents — Docling 0.686, Unstructured 0.614](docs/images/benchmark.png)
+![trovell benchmark: R@5 0.700 on 23 documents — Docling 0.686, Unstructured 0.614](docs/images/benchmark.png)
 
 - **Python:** 3.10+
 - **Vector DB:** SQLite (default), Qdrant or pgvector
@@ -23,11 +25,11 @@ pip install atrium-rag
 ## Install
 
 ```bash
-pip install atrium-rag
-atrium init
+pip install trovell-rag
+trovell init
 ```
 
-`atrium init` looks at what is installed, asks which vector store and
+`trovell init` looks at what is installed, asks which vector store and
 which embedding provider you want, offers to pull a model or start a
 container, shows you the configuration before it is written, and then
 checks it by making a real embedding call. Everything it offers to do, it
@@ -44,7 +46,7 @@ GPU. The default vector store is a SQLite file next to your project.
 ### Over HTTP
 
 ```bash
-atrium serve            # http://localhost:8000, docs at /docs
+trovell serve            # http://localhost:8000, docs at /docs
 ```
 
 ```bash
@@ -62,19 +64,19 @@ ingested at the same time and each gets its own record back.
 ### From the shell
 
 ```bash
-atrium ingest ./docs/
-atrium search "What is the retention policy?"
-atrium reingest ./docs/policy.md --doc-id policy --chunking-mode context_rich
+trovell ingest ./docs/
+trovell search "What is the retention policy?"
+trovell reingest ./docs/policy.md --doc-id policy --chunking-mode context_rich
 ```
 
 ### From Python
 
 ```python
-from atrium.pipeline import ingest_document
-from atrium.adapters import QdrantAdapter
-from atrium.embedder_config import build_embedder
-from atrium.universal_parser import UniversalParser
-from atrium.retrieval import retrieve_and_rerank
+from trovell.pipeline import ingest_document
+from trovell.adapters import QdrantAdapter
+from trovell.embedder_config import build_embedder
+from trovell.universal_parser import UniversalParser
+from trovell.retrieval import retrieve_and_rerank
 
 db = QdrantAdapter(host="localhost", port=6333)
 embedder = build_embedder()
@@ -166,7 +168,7 @@ Bodies over 50 MB get `413`; a file whose declared content type
 contradicts its bytes gets `415`. A worker drains the queue:
 
 ```bash
-python -m atrium.worker
+python -m trovell.worker
 ```
 
 Workers claim jobs atomically, so several can share one queue file
@@ -175,7 +177,7 @@ without processing a document twice.
 ### Chunking
 
 A chunk is a slice of a document, and the slice decides how well the
-document can be searched later. Atrium ships five ways to cut one:
+document can be searched later. Trovell ships five ways to cut one:
 
 | Strategy | What it does |
 |---|---|
@@ -211,15 +213,15 @@ corpus built with mixed strategies stays auditable.
 ## Configuration
 
 Every setting is an environment variable. Put them in `.env` (run
-`atrium init` to generate one) or export them. A real environment
+`trovell init` to generate one) or export them. A real environment
 variable beats `.env`, and `.env` beats the built-in default. The full
 list, with comments, is in `.env.example`.
 
 | Variable | Default | What it does |
 |---|---|---|
 | `VECTOR_DB` | `sqlite` | `sqlite`, `qdrant` or `pgvector` |
-| `ATRIUM_BIND` | `127.0.0.1` | The address `atrium serve` binds |
-| `LOCAL_DB_PATH` | `atrium_local.db` | Where the local store keeps its file |
+| `TROVELL_BIND` | `127.0.0.1` | The address `trovell serve` binds |
+| `LOCAL_DB_PATH` | `trovell_local.db` | Where the local store keeps its file |
 | `QDRANT_HOST` / `QDRANT_PORT` | `localhost` / `6333` | Qdrant address |
 | `PG_CONN` | — | Postgres DSN, when `VECTOR_DB=pgvector` |
 | `EMBED_BASE_URL` | `http://localhost:11434/v1` | Any OpenAI-compatible `/v1` endpoint |
@@ -237,14 +239,14 @@ list, with comments, is in `.env.example`.
 | `RERANK_BACKEND` | `bge-local` | `bge-local`, `flashrank` or `cohere` |
 | `RERANK_MODEL` | provider default | Cross-encoder id |
 | `VISION_ENABLED` | `0` | Caption images with a vision model |
-| `ATRIUM_PDF_BACKEND` | `pdfplumber` | PDF library: `pdfplumber` or `pymupdf` |
+| `TROVELL_PDF_BACKEND` | `pdfplumber` | PDF library: `pdfplumber` or `pymupdf` |
 | `API_KEY` | — | Bearer token; empty = no auth (dev only) |
 | `ALLOWED_MIME_TYPES` | — | Comma-separated allowlist; empty = any |
 
 Two defaults worth knowing: **reranking is off**, because it improves
 ranking on most corpora and regresses on forms, slides, math and scanned
 pages; and the service **binds `127.0.0.1`**, so set `API_KEY` before you
-put it anywhere else. `atrium doctor` checks the embedder, the store and
+put it anywhere else. `trovell doctor` checks the embedder, the store and
 your security posture.
 
 ---
@@ -261,7 +263,7 @@ The local store is a SQLite file plus a cosine search over it — the
 standard library and nothing else, no server, no Docker. Its search
 scans every stored vector, so its cost grows with the corpus: about
 5 ms at a thousand chunks, about 30 ms at five thousand. Past roughly
-twenty thousand chunks, move to Qdrant or pgvector; `atrium doctor` says
+twenty thousand chunks, move to Qdrant or pgvector; `trovell doctor` says
 so when the corpus gets there.
 
 The embedding provider is configured the same way whatever the store: any
@@ -275,16 +277,16 @@ the `local` extra, which needs no server and no key.
 
 | Command | What it does |
 |---|---|
-| `atrium init` | Set the machine up: detect, configure, offer to fix what it can, verify |
-| `atrium configure` | Set one key: `atrium configure --key EMBED_DIM --value 768` |
-| `atrium validate` | Check `.env` against the installed runtime |
-| `atrium doctor` | Probe the stack: embedder, vector DB, security posture |
-| `atrium ingest` | Ingest files or directories |
-| `atrium search` | Query the corpus |
-| `atrium reingest` | Re-chunk an already-ingested document |
-| `atrium demo` | Ingest one document and search it back |
-| `atrium serve` | Run the API |
-| `atrium version` | Print the version |
+| `trovell init` | Set the machine up: detect, configure, offer to fix what it can, verify |
+| `trovell configure` | Set one key: `trovell configure --key EMBED_DIM --value 768` |
+| `trovell validate` | Check `.env` against the installed runtime |
+| `trovell doctor` | Probe the stack: embedder, vector DB, security posture |
+| `trovell ingest` | Ingest files or directories |
+| `trovell search` | Query the corpus |
+| `trovell reingest` | Re-chunk an already-ingested document |
+| `trovell demo` | Ingest one document and search it back |
+| `trovell serve` | Run the API |
+| `trovell version` | Print the version |
 
 ---
 
@@ -307,7 +309,7 @@ Parsing is pure Python and heuristic — no model, no API key, no GPU, and
 no licence obligations beyond MIT. The PDF library is a configuration
 choice, not a dependency of the architecture: `pdfplumber` is the
 default, `pymupdf` is faster and is installed through an extra — see
-[License](#license). `atrium-rag[alt-parsers]` adds Docling as an
+[License](#license). `trovell-rag[alt-parsers]` adds Docling as an
 alternative PDF parser.
 
 ### Look at what the parser produced
@@ -333,7 +335,7 @@ On the 23 documents that carry a question set:
 
 | system | R@5 | R@10 | MRR | parse time | peak RSS |
 |---|---|---|---|---|---|
-| **atrium** | **0.700** | **0.769** | **0.574** | 88 s | 1016 MB |
+| **trovell** | **0.700** | **0.769** | **0.574** | 88 s | 1016 MB |
 | docling | 0.686 | 0.726 | 0.540 | 554 s | 3482 MB |
 | unstructured | 0.614 | 0.688 | 0.486 | 195 s | 855 MB |
 
@@ -341,7 +343,7 @@ On the 23 documents that carry a question set:
 fused with BM25 (RRF) · reranker off · 23 documents · 700 questions.*
 
 The difference against Docling is inside the confidence interval; the
-separation is in cost — atrium parses the corpus in a sixth of the time
+separation is in cost — trovell parses the corpus in a sixth of the time
 and a third of the memory.
 
 `POST /search` runs **hybrid retrieval**: the dense ranking, plus a
@@ -359,7 +361,7 @@ The 0.700 above is that configuration. The dense ranking alone scores
 **0.655 R@5** on the same corpus with the same embedding model.
 
 The harness, the corpus and the exact commands are published in the
-[`atrium-benchmarks`](https://github.com/yash-0503/atrium-benchmarks)
+[`trovell-benchmarks`](https://github.com/yash-0503/trovell-benchmarks)
 repository, so the numbers can be reproduced. See
 `docs/benchmark/final_result.md` there for the intervals, the per-tier
 breakdown and the failure attribution.
@@ -396,8 +398,8 @@ Worth knowing before you rely on it:
 ## Docker
 
 ```bash
-docker build -t atrium-rag .
-docker run -p 8000:8000 --env-file .env atrium-rag
+docker build -t trovell-rag .
+docker run -p 8000:8000 --env-file .env trovell-rag
 
 # or the whole stack (API + worker + Qdrant)
 docker compose --profile qdrant up -d
@@ -442,7 +444,7 @@ OCR with `OCR_PROVIDER=tesseract` also needs the Tesseract binary on
 pip install -e ".[dev]"
 
 pytest tests/ -q
-ruff check atrium tests scripts
+ruff check trovell tests scripts
 make build             # wheel + sdist, then twine check
 ```
 
@@ -456,8 +458,8 @@ skip rather than pass quietly.
 ## Security
 
 Report a vulnerability through
-[GitHub's private vulnerability reporting](https://github.com/yash-0503/atrium-rag/security/advisories/new),
-or by email to `security@atrium-rag.space`. Please do not open a
+[GitHub's private vulnerability reporting](https://github.com/yash-0503/trovell-rag/security/advisories/new),
+or by email to `security@trovell.tech`. Please do not open a
 public issue for one.
 
 `SECURITY.md` has the detail.
@@ -472,7 +474,7 @@ Every runtime dependency is permissive (MIT, Apache-2.0, BSD, HPND,
 LGPL). PDFs are parsed by pdfplumber over pdfminer.six, both MIT.
 
 **Using a different PDF backend.** The PDF library is a configuration
-choice, selected with `ATRIUM_PDF_BACKEND`. `pdfplumber` (the default)
+choice, selected with `TROVELL_PDF_BACKEND`. `pdfplumber` (the default)
 is MIT and is the licence-clean option for everything, including a
 proprietary or network-hosted deployment. `pymupdf` is faster — pdfminer
 is pure Python — but it is AGPL-3.0, and AGPL §13 reaches a service
@@ -480,9 +482,9 @@ offered over a network. If you want it, install it explicitly and
 accept what that means for your distribution:
 
 ```
-pip install "atrium-rag[fast-pdf]"
-ATRIUM_PDF_BACKEND=pymupdf
+pip install "trovell-rag[fast-pdf]"
+TROVELL_PDF_BACKEND=pymupdf
 ```
 
-Atrium itself is MIT under both settings; the AGPL covers PyMuPDF, which
+Trovell itself is MIT under both settings; the AGPL covers PyMuPDF, which
 is yours to choose.

@@ -112,6 +112,38 @@ def _decode_section_path(raw: Optional[str]) -> list:
     return list(value) if isinstance(value, list) else []
 
 
+def _migrate_legacy_db(path: str) -> None:
+    """Move a pre-rename `atrium_local.db` to `trovell_local.db`.
+
+    The product was renamed from Atrium to Trovell, and the corpus file
+    was renamed with it. Without this, an existing corpus would be
+    orphaned: the operator would get a working, *empty* store and a
+    `/search` that returns `[]` — indistinguishable from "nothing
+    matched", and with no error to explain it.
+
+    Only the default file name is migrated, and only when the new file
+    does not already exist. The WAL and shared-memory sidecars move with
+    the database, so an uncheckpointed transaction is not lost.
+    """
+    target = Path(path)
+    if target.name != "trovell_local.db" or target.exists():
+        return
+    legacy = target.with_name("atrium_local.db")
+    if not legacy.is_file():
+        return
+    try:
+        for suffix in ("-wal", "-shm"):
+            sidecar = legacy.with_name(legacy.name + suffix)
+            if sidecar.exists():
+                sidecar.replace(target.with_name(target.name + suffix))
+        legacy.replace(target)
+    except OSError:
+        # A failed migration is not worth failing startup over: the
+        # operator can re-ingest, and `trovell doctor` reports the
+        # corpus it finds.
+        return
+
+
 class SqliteAdapter:
     """A local, file-backed vector store.
 
@@ -130,7 +162,8 @@ class SqliteAdapter:
     #: pgvector.
     RECOMMENDED_MAX_CHUNKS = 20_000
 
-    def __init__(self, path: str = "atrium_local.db") -> None:
+    def __init__(self, path: str = "trovell_local.db") -> None:
+        _migrate_legacy_db(path)
         self.path = path
         self._lock = threading.Lock()
         # The corpus, loaded once and kept. Every query used to read

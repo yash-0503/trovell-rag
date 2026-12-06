@@ -1,13 +1,13 @@
 """
-atrium/embedder_config.py
+trovell/embedder_config.py
 
 Single source of truth for embedding configuration shared by the HTTP
-service (atrium/main.py) and the standalone worker (atrium/worker.py).
+service (trovell/main.py) and the standalone worker (trovell/worker.py).
 
 Before this module existed, the two paths constructed embedders
 independently:
-  - atrium/main.py:181 hardcoded `model="nomic-embed-text:v1.5", dim=768`
-  - atrium/worker.py:131-138 used env vars (`EMBED_MODEL`,
+  - trovell/main.py:181 hardcoded `model="nomic-embed-text:v1.5", dim=768`
+  - trovell/worker.py:131-138 used env vars (`EMBED_MODEL`,
     `EMBED_DIM`) with the worker defaults of bge-large-en-v1.5 / 1024
 
 A vector upserted by the HTTP path (768-d) and a vector upserted by
@@ -41,15 +41,15 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from atrium.adapters import OpenAICompatibleEmbedder
-from atrium.config import DEFAULTS, env_int, env_str
+from trovell.adapters import OpenAICompatibleEmbedder
+from trovell.config import DEFAULTS, env_int, env_str
 
 # Documented v0.0.1 default. The 19-set A/B (memory
 # `19set_embedder_ab_2026_10_11`) settled on bge-large over
 # nomic-embed-text; promote embedder changes only on 19-set evidence.
 #
-# The value lives in atrium.config.DEFAULTS so the CLI wizard, the
-# runtime and `atrium doctor` all agree on it. These module-level
+# The value lives in trovell.config.DEFAULTS so the CLI wizard, the
+# runtime and `trovell doctor` all agree on it. These module-level
 # aliases stay for callers that import them directly — they name the
 # *default*, so they read the defaults table rather than the
 # environment.
@@ -94,21 +94,21 @@ def build_embedder(
     calls /v1/embeddings but operators typically set EMBED_BASE_URL
     to the bare host.
     """
-    from atrium.errors import AtriumSetupError
+    from trovell.errors import TrovellSetupError
 
     provider = (env_str("EMBED_PROVIDER") or "http").strip().lower()
     if provider in ("fastembed", "local", "in-process", "inprocess"):
-        from atrium.local_embedder import DEFAULT_LOCAL_MODEL, FastEmbedEmbedder
+        from trovell.local_embedder import DEFAULT_LOCAL_MODEL, FastEmbedEmbedder
 
         model = env_str("EMBED_MODEL") or DEFAULT_LOCAL_MODEL
         return FastEmbedEmbedder(model=model, dim=env_int("EMBED_DIM"))
 
     raw_url = base_url if base_url is not None else default_base_url()
     if not raw_url.strip():
-        raise AtriumSetupError(
+        raise TrovellSetupError(
             "No embedding endpoint is configured.",
             hints=(
-                "Run `atrium init` to set one up",
+                "Run `trovell init` to set one up",
                 "Or set EMBED_BASE_URL, EMBED_API_KEY and EMBED_MODEL in .env",
             ),
         )

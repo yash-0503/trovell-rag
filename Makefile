@@ -1,4 +1,4 @@
-# Development tasks for atrium.
+# Development tasks for trovell.
 #
 #   make install     install the package + dev extras
 #   make test        run the unit suite
@@ -24,13 +24,13 @@ test:
 	$(PYTEST) tests/ -q
 
 lint:
-	$(RUFF) check atrium tests scripts
+	$(RUFF) check trovell tests scripts
 
 format:
-	$(RUFF) check atrium tests scripts --fix
+	$(RUFF) check trovell tests scripts --fix
 
 typecheck:
-	$(MYPY) atrium
+	$(MYPY) trovell
 
 build:
 	$(VENV)/bin/python -m build
@@ -41,16 +41,16 @@ build:
 # tree. This is what CI's "Install the built artifact" job does.
 smoke:
 	$(VENV)/bin/python -m build --wheel
-	rm -rf /tmp/atrium-smoke
-	$(PYTHON) -m venv /tmp/atrium-smoke
-	/tmp/atrium-smoke/bin/pip install --quiet dist/*.whl
-	cd /tmp && /tmp/atrium-smoke/bin/python $(CURDIR)/scripts/smoke_test.py
+	rm -rf /tmp/trovell-smoke
+	$(PYTHON) -m venv /tmp/trovell-smoke
+	/tmp/trovell-smoke/bin/pip install --quiet dist/*.whl
+	cd /tmp && /tmp/trovell-smoke/bin/python $(CURDIR)/scripts/smoke_test.py
 
 # Regenerate docs/images/benchmark.png from the published run's raw
 # JSON. The README image must stay in step with the data behind it.
 
 docker:
-	docker build -t atrium-rag .
+	docker build -t trovell-rag .
 
 clean:
 	rm -rf build dist *.egg-info

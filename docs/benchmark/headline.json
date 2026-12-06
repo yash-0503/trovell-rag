@@ -10,14 +10,14 @@
   "unreviewed_gated_questions": 360,
   "configuration": {
     "pdf_backend": "pdfplumber (MIT)",
-    "chunker": "atrium smart_chunker / precise (structure-aware)",
+    "chunker": "trovell smart_chunker / precise (structure-aware)",
     "embedder": "bge-large (1024-d)",
     "retrieval": "hybrid \u2014 Reciprocal Rank Fusion over dense + BM25",
     "reranker": "off"
   },
   "systems": [
     {
-      "name": "atrium",
+      "name": "trovell",
       "recall_at_5": 0.7,
       "recall_at_5_ci": [
         0.594,

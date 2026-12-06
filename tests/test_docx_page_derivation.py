@@ -31,7 +31,7 @@ from pathlib import Path
 import docx
 import pytest
 
-from atrium.universal_parser import UniversalParser
+from trovell.universal_parser import UniversalParser
 
 FIXTURES = Path(__file__).parent / "benchmarks" / "fixtures" / "10_gov_docx"
 
@@ -69,7 +69,7 @@ def test_opt_in_aligns_dense_corpus_to_heading1_pages():
     Research Team, Timeline, and Budget table chunks land on the
     pages the ground truth expects. Before the fix these drifted by
     4 pages (PI on page 11, expected page 7)."""
-    from atrium.smart_chunker import chunk_with_mode
+    from trovell.smart_chunker import chunk_with_mode
 
     fb, fn, mime = _read_fixture()
     parser = UniversalParser(docx_page_by_heading=True)
@@ -116,7 +116,7 @@ def test_default_flag_keeps_heading1_plus_heading2_behavior():
     (the production default — must not silently regress). On the
     10_gov_docx fixture this preserves the legacy page numbers, even
     though they don't match ground truth."""
-    from atrium.smart_chunker import chunk_with_mode
+    from trovell.smart_chunker import chunk_with_mode
 
     fb, fn, mime = _read_fixture()
     parser = UniversalParser()  # default: docx_page_by_heading=False

@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import pytest
 
-from atrium.main import _match_signature
+from trovell.main import _match_signature
 
 
 @pytest.mark.parametrize("content,expected", [

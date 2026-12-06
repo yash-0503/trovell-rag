@@ -1,5 +1,5 @@
 """
-atrium/adapters.py
+trovell/adapters.py
 
 Embedding and vector-DB adapters behind small protocols. Implementations:
 - OpenAICompatibleEmbedder (Ollama, OpenAI, vLLM, LM Studio, TEI — anything
@@ -16,8 +16,8 @@ from typing import Any, Dict, List, Optional, Protocol
 
 from tenacity import retry, stop_after_attempt, wait_exponential
 
-from atrium.config import DEFAULTS, data_path
-from atrium.models import ChunkRecord, source_fields
+from trovell.config import DEFAULTS, data_path
+from trovell.models import ChunkRecord, source_fields
 
 log = logging.getLogger("ingest.adapters")
 
@@ -28,14 +28,14 @@ log = logging.getLogger("ingest.adapters")
 # is most of it) and `psycopg_pool` ~65 ms. A pgvector deployment
 # should not pay for the Qdrant client, a Qdrant deployment should
 # not pay for the Postgres pool, and neither should a process that
-# only imports `atrium.adapters` for the embedder. The trade is a
+# only imports `trovell.adapters` for the embedder. The trade is a
 # local import in a handful of methods; the win is a cold start that
 # only loads the backend you actually configured.
 #
 # The three client entry points the test suite patches
 # (`QdrantClient`, `ConnectionPool`, `register_vector`) are resolved
 # through the helpers below instead of a bare local import, so
-# `patch("atrium.adapters.QdrantClient")` still works: mock writes a
+# `patch("trovell.adapters.QdrantClient")` still works: mock writes a
 # real module attribute, and the helpers prefer a module attribute
 # over the real import.
 
@@ -60,7 +60,7 @@ def _qdrant_search(client, **kwargs):
     """Vector search, across qdrant-client's API rename.
 
     qdrant-client renamed ``search()`` to ``query_points()`` in 1.10
-    and removed the old name in 1.20. Since ``pip install atrium-rag``
+    and removed the old name in 1.20. Since ``pip install trovell-rag``
     resolves the dependency to the newest release, an adapter that
     only spoke ``search()`` breaks the moment anyone installs it —
     every ``/search`` returns 503 with
@@ -197,12 +197,12 @@ def build_store(kind: Optional[str] = None) -> VectorDBAdapter:
     supported values for anything else, rather than silently falling
     through to a default the operator did not ask for.
     """
-    from atrium.config import env_int, env_str
+    from trovell.config import env_int, env_str
 
     name = (kind if kind is not None else env_str("VECTOR_DB") or "sqlite").strip().lower()
     if name in ("sqlite", "local", "file"):
-        from atrium.local_store import SqliteAdapter
-        return SqliteAdapter(path=str(data_path("LOCAL_DB_PATH","atrium_local.db")))
+        from trovell.local_store import SqliteAdapter
+        return SqliteAdapter(path=str(data_path("LOCAL_DB_PATH","trovell_local.db")))
     if name == "qdrant":
         return QdrantAdapter(
             host=env_str("QDRANT_HOST") or "localhost",
@@ -221,7 +221,7 @@ class OpenAICompatibleEmbedder:
     vLLM, LM Studio, TEI and Together. An API key is sent when one is
     configured; local servers ignore it.
 
-    Failures raise `AtriumSetupError` with the ways out, because a
+    Failures raise `TrovellSetupError` with the ways out, because a
     missing server is a setup problem and not a bug.
     """
 
@@ -250,7 +250,7 @@ class OpenAICompatibleEmbedder:
     def embed(self, texts: List[str]) -> List[List[float]]:
         import httpx  # deferred; ~48 ms, and only the embedder needs it.
 
-        from atrium.errors import AtriumSetupError
+        from trovell.errors import TrovellSetupError
 
         try:
             with httpx.Client(timeout=120.0) as client:
@@ -262,10 +262,10 @@ class OpenAICompatibleEmbedder:
                 resp.raise_for_status()
                 data = resp.json()["data"]
         except httpx.ConnectError as exc:
-            raise AtriumSetupError(
+            raise TrovellSetupError(
                 f"The embedding endpoint at {self.base_url} is not answering.",
                 hints=(
-                    "Start it, or pick another endpoint: `atrium init`",
+                    "Start it, or pick another endpoint: `trovell init`",
                     "For a local server: `ollama serve`, then "
                     "`ollama pull " + self.model + "`",
                 ),
@@ -273,7 +273,7 @@ class OpenAICompatibleEmbedder:
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
             if status in (401, 403):
-                raise AtriumSetupError(
+                raise TrovellSetupError(
                     f"The embedding endpoint at {self.base_url} rejected the "
                     f"API key (HTTP {status}).",
                     hints=(
@@ -282,7 +282,7 @@ class OpenAICompatibleEmbedder:
                     ),
                 ) from exc
             if status == 404:
-                raise AtriumSetupError(
+                raise TrovellSetupError(
                     f"The embedding endpoint at {self.base_url} has no "
                     f"`/embeddings` route (HTTP 404).",
                     hints=(
@@ -290,7 +290,7 @@ class OpenAICompatibleEmbedder:
                         "http://localhost:11434/v1",
                     ),
                 ) from exc
-            raise AtriumSetupError(
+            raise TrovellSetupError(
                 f"The embedding endpoint at {self.base_url} returned HTTP "
                 f"{status} for model \"{self.model}\".",
                 hints=(
@@ -302,10 +302,10 @@ class OpenAICompatibleEmbedder:
         return self._vectors_from(data, texts)
 
     def _vectors_from(self, data: List[Any], texts: List[str]) -> List[List[float]]:
-        from atrium.errors import AtriumSetupError
+        from trovell.errors import TrovellSetupError
 
         if len(data) != len(texts):
-            raise AtriumSetupError(
+            raise TrovellSetupError(
                 f"The embedding endpoint at {self.base_url} returned "
                 f"{len(data)} vectors for {len(texts)} texts.",
                 hints=(
@@ -319,7 +319,7 @@ class OpenAICompatibleEmbedder:
         return vectors
 
     def _check_dimension(self, vectors: List[List[float]]) -> None:
-        from atrium.errors import AtriumSetupError
+        from trovell.errors import TrovellSetupError
 
         if not vectors:
             return
@@ -331,7 +331,7 @@ class OpenAICompatibleEmbedder:
                 if self._dim > 0
                 else f"EMBED_DIM is not set (the default is {expected})"
             )
-            error = AtriumSetupError(
+            error = TrovellSetupError(
                 f'The model "{self.model}" at {self.base_url} returned '
                 f"{actual}-dimension vectors, but {declared}.",
                 hints=(
@@ -357,7 +357,7 @@ class OpenAICompatibleEmbedder:
     def probe(self) -> tuple:
         """(reachable, detail) — what the endpoint says about itself.
 
-        The detail is what `atrium doctor` and the setup wizard print,
+        The detail is what `trovell doctor` and the setup wizard print,
         so it names the reason rather than answering yes or no.
         """
         import httpx  # deferred; see above.
@@ -553,7 +553,7 @@ class QdrantAdapter:
     # ------------------------------------------------------------------
     # Retrieval protocol. Mirror the shape used by
     # the benchmark harness's _BenchQdrant + _BenchHelperDB so the
-    # production adapter is drop-in for atrium.retrieval.retrieve_and_rerank.
+    # production adapter is drop-in for trovell.retrieval.retrieve_and_rerank.
     # ------------------------------------------------------------------
 
     @staticmethod
@@ -655,7 +655,7 @@ class QdrantAdapter:
         touching the DB. Any error during the fetch → {}. Returned
         dict is keyed by `payload.chunk_id` (falling back to str(point
         id) when the payload omits chunk_id), matching the shape
-        atrium.retrieval._resolve_parents expects at lines 561–569."""
+        trovell.retrieval._resolve_parents expects at lines 561–569."""
         if not parent_ids:
             return {}
         try:
@@ -865,7 +865,7 @@ class PgVectorAdapter:
 
     # ------------------------------------------------------------------
     # Retrieval protocol (Task B, 2026-10-10). Same hit-dict shape as
-    # QdrantAdapter so atrium.retrieval.retrieve_and_rerank is backend-
+    # QdrantAdapter so trovell.retrieval.retrieve_and_rerank is backend-
     # agnostic. `score = 1 - (embedding <=> query)` for cosine
     # similarity (pgvector operator; lower distance = closer).
     # ------------------------------------------------------------------

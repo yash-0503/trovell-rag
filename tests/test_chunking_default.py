@@ -2,7 +2,7 @@
 test_chunking_default.py
 
 Regression tests for the production chunker wiring (`chunk_default` in
-`atrium/smart_chunker.py`). The chunker is bound to `PRESETS["precise"]`
+`trovell/smart_chunker.py`). The chunker is bound to `PRESETS["precise"]`
 — the structure-aware strategy at 1200/100 chars — which is the config the
 19-fixture benchmark measures.
 
@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pytest
 
-from atrium.smart_chunker import (
+from trovell.smart_chunker import (
     CHARS_PER_TOKEN_ESTIMATE,
     DEFAULT_CHUNK_CONFIG,
     DEFAULT_CHUNKING_MODE,
@@ -37,7 +37,7 @@ from atrium.smart_chunker import (
     chunk_with_mode,
     estimate_tokens,
 )
-from atrium.universal_parser import ParsedElement, UniversalParser
+from trovell.universal_parser import ParsedElement, UniversalParser
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 W2_PDF = REPO_ROOT / "tests" / "benchmarks" / "fixtures" / "17_irs_w2" / "source.pdf"
@@ -230,7 +230,7 @@ class TestChunkWithModeReachesTheSameConfig:
         """Auto is the production default and must serve the same
         parameters as the precise preset (the 2026-10-17 fix that stopped
         auto silently serving the baseline strategy)."""
-        from atrium.smart_chunker import _resolve_chunk_config
+        from trovell.smart_chunker import _resolve_chunk_config
         cfg = _resolve_chunk_config("auto", None)
         assert cfg.target_chars == PRESETS["precise"].target_chars
         assert cfg.overlap_chars == PRESETS["precise"].overlap_chars
@@ -244,14 +244,14 @@ class TestChunkWithModeReachesTheSameConfig:
             assert PRESETS[name].mode == name
 
     def test_custom_mode_overlays_the_precise_preset(self):
-        from atrium.smart_chunker import _resolve_chunk_config
+        from trovell.smart_chunker import _resolve_chunk_config
         cfg = _resolve_chunk_config("custom", {"target_chars": 500})
         assert cfg.target_chars == 500
         assert cfg.overlap_chars == PRESETS["precise"].overlap_chars
         assert cfg.mode == "custom"
 
     def test_custom_mode_rejects_unknown_keys(self):
-        from atrium.smart_chunker import _resolve_chunk_config
+        from trovell.smart_chunker import _resolve_chunk_config
         with pytest.raises(ValueError) as ei:
             _resolve_chunk_config("custom", {"target_chrs": 500})
         assert "target_chrs" in str(ei.value)
@@ -274,14 +274,14 @@ class TestChunkWithModeReachesTheSameConfig:
 
 class TestProductionDefault:
     def test_the_default_mode_is_balanced(self):
-        from atrium.smart_chunker import DEFAULT_CHUNKING_MODE
+        from trovell.smart_chunker import DEFAULT_CHUNKING_MODE
 
         assert DEFAULT_CHUNKING_MODE == "balanced"
 
     def test_no_mode_given_resolves_to_the_default_preset(self):
         """The dispatcher, the pipeline and the HTTP layer all have to
         agree on what "not specified" means."""
-        from atrium.smart_chunker import _resolve_chunk_config
+        from trovell.smart_chunker import _resolve_chunk_config
 
         cfg = _resolve_chunk_config("balanced", None)
         assert cfg == PRESETS["balanced"]
@@ -289,7 +289,7 @@ class TestProductionDefault:
 
     def test_an_unspecified_mode_resolves_to_the_default(self):
         """`None` and `""` both mean "the caller did not choose"."""
-        from atrium.smart_chunker import _validate_chunking_mode
+        from trovell.smart_chunker import _validate_chunking_mode
 
         assert _validate_chunking_mode(None) == DEFAULT_CHUNKING_MODE
         assert _validate_chunking_mode("") == DEFAULT_CHUNKING_MODE
@@ -297,7 +297,7 @@ class TestProductionDefault:
     def test_auto_is_still_an_alias_for_precise(self):
         """Changing the default must not change what an explicit `auto`
         means — a caller that asks for it by name keeps what it had."""
-        from atrium.smart_chunker import _resolve_chunk_config
+        from trovell.smart_chunker import _resolve_chunk_config
 
         cfg = _resolve_chunk_config("auto", None)
         assert cfg.strategy == PRESETS["precise"].strategy
@@ -308,7 +308,7 @@ class TestProductionDefault:
         """An operator can change the default without a code edit."""
         import importlib
 
-        import atrium.smart_chunker as chunker
+        import trovell.smart_chunker as chunker
 
         original = chunker.DEFAULT_CHUNKING_MODE
         try:
@@ -328,7 +328,7 @@ class TestProductionDefault:
         """A typo in .env must not stop the service booting."""
         import importlib
 
-        import atrium.smart_chunker as chunker
+        import trovell.smart_chunker as chunker
 
         try:
             with pytest.MonkeyPatch.context() as mp:
@@ -363,7 +363,7 @@ class TestCustomModeOverHttp:
     def test_custom_with_a_config_is_accepted(self):
         from fastapi.testclient import TestClient
 
-        from atrium.main import app
+        from trovell.main import app
 
         client = TestClient(app)
         response = client.post(
@@ -376,7 +376,7 @@ class TestCustomModeOverHttp:
     def test_custom_without_a_config_is_rejected(self):
         from fastapi.testclient import TestClient
 
-        from atrium.main import app
+        from trovell.main import app
 
         client = TestClient(app)
         response = client.post(
@@ -391,7 +391,7 @@ class TestCustomModeOverHttp:
         """A request that names no mode gets the production default."""
         from fastapi.testclient import TestClient
 
-        from atrium.main import app
+        from trovell.main import app
 
         client = TestClient(app)
         response = client.post(

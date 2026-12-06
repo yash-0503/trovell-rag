@@ -71,12 +71,12 @@ from .pdf_backend import FLAG_BOLD, page_is_renderable
 #
 # `from PIL import Image` costs ~15 ms — more than the rest of this
 # module put together. A process that imports
-# atrium.universal_parser but never parses a PDF (the CLI's `atrium
+# trovell.universal_parser but never parses a PDF (the CLI's `trovell
 # search`, the worker's startup path, a test that only exercises the
 # chunker) should not pay for it. The cost lands on the first PDF
 # parse instead, where it is amortised over hundreds of pages.
 #
-# The PDF library itself is behind `atrium.pdf_backend`, which is
+# The PDF library itself is behind `trovell.pdf_backend`, which is
 # imported lazily too: pdfplumber pulls in pdfminer.six and pypdfium2,
 # which are not cheap to import and not needed by anything that does
 # not read a PDF.
@@ -538,7 +538,7 @@ class UniversalParser:
 
         :data:`PAGE_LEVEL_SKIP_REASONS` says which reasons mean a
         page was unreadable rather than an image dropped;
-        ``atrium.pipeline.describe_skipped`` turns the breakdown into
+        ``trovell.pipeline.describe_skipped`` turns the breakdown into
         the sentence a person reads.
         """
         return dict(self._parse_state().get("skipped", {}))
@@ -585,7 +585,7 @@ class UniversalParser:
         # as a 500. Wrapping here keeps the rest of the pipeline free of
         # PyMuPDF-specific imports.
         # The PDF library is a configuration choice, not a dependency
-        # of the architecture. See atrium/pdf_backend.py.
+        # of the architecture. See trovell/pdf_backend.py.
         from .pdf_backend import get_backend
 
         backend = get_backend()

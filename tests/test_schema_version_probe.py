@@ -43,7 +43,7 @@ import sqlite3
 import time
 from typing import Any, List
 
-from atrium.local_store import _SCHEMA_VERSION_EXPR, SqliteAdapter
+from trovell.local_store import _SCHEMA_VERSION_EXPR, SqliteAdapter
 
 # The number of chunks the corpus has to reach before the old scan
 # was measurable at all. 20k is the local store's own recommended
@@ -57,7 +57,7 @@ CORPUS_SIZE = 20_000
 PROBE_BUDGET_MS = 2.0
 
 
-def _make_store(tmp_path, name: str = "atrium_local.db") -> SqliteAdapter:
+def _make_store(tmp_path, name: str = "trovell_local.db") -> SqliteAdapter:
     return SqliteAdapter(path=str(tmp_path / name))
 
 
@@ -303,7 +303,7 @@ class TestSqliteIndexIsMaintained:
 
 class TestQdrantProbe:
     def _adapter(self, client: Any):
-        from atrium.adapters import QdrantAdapter
+        from trovell.adapters import QdrantAdapter
 
         adapter = QdrantAdapter.__new__(QdrantAdapter)
         adapter.client = client
@@ -354,7 +354,7 @@ class TestPgVectorProbe:
     def _adapter(self, cursor: Any):
         from unittest.mock import MagicMock
 
-        from atrium.adapters import PgVectorAdapter
+        from trovell.adapters import PgVectorAdapter
 
         pool = MagicMock()
         conn = MagicMock()
@@ -408,7 +408,7 @@ class TestPgVectorProbe:
         """
         from unittest.mock import MagicMock
 
-        from atrium.adapters import _PG_SCHEMA_VERSION_EXPR
+        from trovell.adapters import _PG_SCHEMA_VERSION_EXPR
 
         cursor = MagicMock()
         cursor.fetchone.return_value = (0,)

@@ -24,13 +24,13 @@ from __future__ import annotations
 
 import pytest
 
-from atrium.rerank_adapter import (
+from trovell.rerank_adapter import (
     CohereReranker,
     FlashRankReranker,
     LocalBgeReranker,
     RerankCandidate,
 )
-from atrium.retrieval import retrieve_and_rerank
+from trovell.retrieval import retrieve_and_rerank
 
 # ---------------------------------------------------------------------------
 # Test doubles
@@ -288,8 +288,8 @@ class TestSearchEndpointReportsTheFailure:
 
         from fastapi.testclient import TestClient
 
-        from atrium.job_store import JobStore
-        from atrium.main import app
+        from trovell.job_store import JobStore
+        from trovell.main import app
 
         monkeypatch.setenv("HYBRID_ENABLED", "0")
 
@@ -314,9 +314,9 @@ class TestSearchEndpointReportsTheFailure:
         db.search_children.return_value = db.search.return_value
         db.retrieve_parents.return_value = {}
 
-        monkeypatch.setattr("atrium.main.embedder", embedder)
-        monkeypatch.setattr("atrium.main.db", db)
-        monkeypatch.setattr("atrium.main.job_store", JobStore(db_path=":memory:"))
+        monkeypatch.setattr("trovell.main.embedder", embedder)
+        monkeypatch.setattr("trovell.main.db", db)
+        monkeypatch.setattr("trovell.main.job_store", JobStore(db_path=":memory:"))
         # The endpoint builds the reranker per request; make it return
         # the REAL adapter, with a model that fails. A stub that raises
         # would only test the retrieval layer (which already handled a
@@ -333,7 +333,7 @@ class TestSearchEndpointReportsTheFailure:
             return adapter
 
         monkeypatch.setattr(
-            "atrium.rerank_adapter.build_reranker", _broken_reranker
+            "trovell.rerank_adapter.build_reranker", _broken_reranker
         )
         return TestClient(app)
 

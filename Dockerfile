@@ -1,12 +1,12 @@
-# Atrium — container image.
+# Trovell — container image.
 #
 # The image installs from pyproject.toml, not requirements.txt: the
-# distribution metadata is the source of truth for what "atrium" is,
+# distribution metadata is the source of truth for what "trovell" is,
 # and requirements.txt is a dev convenience that had already drifted
 # from it (pinned floors vs. ranges).
 #
-#   docker build -t atrium-rag .
-#   docker build -t atrium-rag --build-arg EXTRAS="ocr,rerank" .
+#   docker build -t trovell-rag .
+#   docker build -t trovell-rag --build-arg EXTRAS="ocr,rerank" .
 #
 # The runtime image needs libmagic (python-magic's native library) and
 # nothing else from the OS. Tesseract is deliberately NOT installed:
@@ -38,7 +38,7 @@ ARG EXTRAS=""
 # Dependencies first: this layer is cached until pyproject.toml
 # changes, so a code-only edit doesn't reinstall the world.
 COPY pyproject.toml README.md LICENSE MANIFEST.in ./
-COPY atrium ./atrium
+COPY trovell ./trovell
 RUN if [ -n "$EXTRAS" ]; then \
         pip install --no-cache-dir ".[$EXTRAS]"; \
     else \
@@ -47,22 +47,22 @@ RUN if [ -n "$EXTRAS" ]; then \
 
 # Non-root. The API writes one file (the SQLite job queue) and needs
 # a writable HOME for model caches.
-RUN useradd --create-home --uid 10001 atrium \
+RUN useradd --create-home --uid 10001 trovell \
     && mkdir -p /data \
-    && chown -R atrium:atrium /app /data
-USER atrium
+    && chown -R trovell:trovell /app /data
+USER trovell
 
 # The job queue lives here. Mount a volume to keep job history across
 # container restarts, and to share the queue with a worker container.
 #
-# `ATRIUM_DATA_DIR` puts the *corpus* here too. It used to be unset,
-# so the local store resolved `atrium_local.db` against the working
+# `TROVELL_DATA_DIR` puts the *corpus* here too. It used to be unset,
+# so the local store resolved `trovell_local.db` against the working
 # directory (/app) — the container's own writable layer. The queue was
 # shared and the corpus was not: the API ingested into one copy and
 # the worker into another, silently. The corpus must be on the same
 # volume as the queue for the same reason.
 ENV JOB_DB_PATH=/data/jobs.db \
-    ATRIUM_DATA_DIR=/data \
+    TROVELL_DATA_DIR=/data \
     OLLAMA_BASE_URL=http://host.docker.internal:11434 \
     QDRANT_HOST=qdrant
 
@@ -70,6 +70,6 @@ VOLUME ["/data"]
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD ["python", "-m", "atrium.healthcheck"]
+    CMD ["python", "-m", "trovell.healthcheck"]
 
-CMD ["uvicorn", "atrium.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "trovell.main:app", "--host", "0.0.0.0", "--port", "8000"]

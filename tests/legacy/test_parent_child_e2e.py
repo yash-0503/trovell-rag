@@ -36,9 +36,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
-from atrium.adapters import OpenAICompatibleEmbedder, QdrantAdapter
-from atrium.smart_chunker import PRESETS, chunk_with_config, chunk_with_parent_child
-from atrium.universal_parser import UniversalParser
+from trovell.adapters import OpenAICompatibleEmbedder, QdrantAdapter
+from trovell.smart_chunker import PRESETS, chunk_with_config, chunk_with_parent_child
+from trovell.universal_parser import UniversalParser
 
 
 def get_embedder():
@@ -158,7 +158,7 @@ def main():
     db.client.upsert(collection_name="documents", points=points)
     print(f"  upserted {len(points)} parent-child points")
 
-    from atrium.retrieval import retrieve_with_parent_resolution
+    from trovell.retrieval import retrieve_with_parent_resolution
     pc_hits = []
     # Debug: manually verify the parent-child round-trip
     print("  DEBUG: schema_version check")

@@ -32,8 +32,8 @@ import threading
 
 import pytest
 
-from atrium.local_store import SqliteAdapter
-from atrium.models import ChunkRecord, SourceMetadata
+from trovell.local_store import SqliteAdapter
+from trovell.models import ChunkRecord, SourceMetadata
 
 
 def _chunk(chunk_id: str, doc_id: str = "doc-1") -> ChunkRecord:
@@ -51,7 +51,7 @@ def _chunk(chunk_id: str, doc_id: str = "doc-1") -> ChunkRecord:
 
 
 def _store(tmp_path) -> SqliteAdapter:
-    store = SqliteAdapter(path=str(tmp_path / "atrium_local.db"))
+    store = SqliteAdapter(path=str(tmp_path / "trovell_local.db"))
     store.ensure_collection("documents", 8)
     return store
 
