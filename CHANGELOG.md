@@ -55,8 +55,29 @@ overwritten, and the old file is left in place rather than deleted.
 - `CHANGELOG.md` — this file.
 - A regression test for the corpus migration
   (`tests/test_local_db_migration.py`).
-- The brand assets, built from the logo by `scripts/trace_mark.py` and
-  `scripts/build_brand_assets.py`.
+- `docs/PUBLISHING_TO_PYPI.md` — how to publish the package, and how
+  to point the old `atrium-rag` release at the new one.
+- `docs/DOMAIN_SETUP.md` — the DNS, Vercel and email records for
+  `trovell.tech`.
+
+### Changed — the benchmark was re-run
+
+The published numbers were measured on the pre-rename engine, under a
+`precise` chunker preset. The corpus, the questions, the embedder and
+the competitors are unchanged; the engine and the preset are not.
+
+| | before | now |
+|---|---|---|
+| Trovell R@5 | 0.700 | **0.762** |
+| Trovell R@10 | 0.769 | **0.821** |
+| Trovell MRR | 0.574 | **0.599** |
+| Trovell parse time | 88 s | **57 s** |
+| Trovell peak RSS | 1016 MB | **976 MB** |
+
+The competitors re-ran on the same machine and are within noise of
+their previous numbers (Docling 0.688, Unstructured 0.622). The
+paired bootstrap still places the difference against Docling inside
+the confidence interval at R@5, and outside it at R@10.
 
 ### Fixed
 

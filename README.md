@@ -13,7 +13,7 @@ page it came from.
 pip install trovell-rag
 ```
 
-![trovell benchmark: R@5 0.700 on 23 documents — Docling 0.686, Unstructured 0.614](docs/images/benchmark.png)
+![trovell benchmark: R@5 0.762 on 23 documents — Docling 0.688, Unstructured 0.622](docs/images/benchmark.png)
 
 - **Python:** 3.10+
 - **Vector DB:** SQLite (default), Qdrant or pgvector
@@ -335,16 +335,16 @@ On the 23 documents that carry a question set:
 
 | system | R@5 | R@10 | MRR | parse time | peak RSS |
 |---|---|---|---|---|---|
-| **trovell** | **0.700** | **0.769** | **0.574** | 88 s | 1016 MB |
-| docling | 0.686 | 0.726 | 0.540 | 554 s | 3482 MB |
-| unstructured | 0.614 | 0.688 | 0.486 | 195 s | 855 MB |
+| **trovell** | **0.762** | **0.821** | **0.599** | 57 s | 976 MB |
+| docling | 0.688 | 0.728 | 0.540 | 554 s | 3482 MB |
+| unstructured | 0.622 | 0.686 | 0.484 | 195 s | 855 MB |
 
-*pdfplumber · structure-aware chunking · bge-large · dense retrieval
+*pdfplumber · balanced chunking · bge-large · dense retrieval
 fused with BM25 (RRF) · reranker off · 23 documents · 700 questions.*
 
 The difference against Docling is inside the confidence interval; the
-separation is in cost — trovell parses the corpus in a sixth of the time
-and a third of the memory.
+separation is in cost — trovell parses the corpus in a tenth of the time
+and under a third of the memory.
 
 `POST /search` runs **hybrid retrieval**: the dense ranking, plus a
 sparse BM25 ranking fused with it by reciprocal rank fusion. The sparse
@@ -357,8 +357,8 @@ The response says which of the two you got: `hybrid` is `true` when the
 sparse ranking contributed, and every hit's `score_type` reads `"rrf"`
 for a fused result and `"cosine"` for a dense-only one.
 
-The 0.700 above is that configuration. The dense ranking alone scores
-**0.655 R@5** on the same corpus with the same embedding model.
+The 0.762 above is that configuration. The dense ranking alone scores
+**0.671 R@5** on the same corpus with the same embedding model.
 
 The harness, the corpus and the exact commands are published in the
 [`trovell-benchmarks`](https://github.com/yash-0503/trovell-benchmarks)
