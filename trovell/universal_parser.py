@@ -1524,8 +1524,10 @@ class UniversalParser:
             return None
         top_limit = page_height * HEADER_FOOTER_BAND
         bottom_limit = page_height * (1 - HEADER_FOOTER_BAND)
-        first, last = block_lines_data[0], block_lines_data[-1]
-        anchored = first["bbox"][3] <= top_limit or last["bbox"][1] >= bottom_limit
+        anchored = (
+            all(line["bbox"][3] <= top_limit for line in block_lines_data)
+            or all(line["bbox"][1] >= bottom_limit for line in block_lines_data)
+        )
         if not anchored:
             return None
         text = " ".join(l["clean_text"] for l in block_lines_data)
