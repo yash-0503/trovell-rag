@@ -174,6 +174,13 @@ SCANNED_PAGE_ABS_TEXT_CHARS = 40         # absolute extractable chars below whic
 SCANNED_PAGE_MIN_OCR_CHARS = 10
 HEADER_FOOTER_BAND = 0.08                # top/bottom 8% of page height
 HEADER_FOOTER_MIN_PAGE_FRACTION = 0.6    # must repeat on >=60% of pages to be stripped
+# A running header or footer is a line or two at the very top or bottom
+# of the page. The caps keep a body paragraph that merely starts near the
+# margin from being registered as one: the strip below removes every
+# element whose text matches a repeated header candidate, so an unbounded
+# candidate could take a whole page of text with it.
+HEADER_FOOTER_MAX_LINES = 3
+HEADER_FOOTER_MAX_CHARS = 200
 
 # The heading scale is derived from the document's own font-size
 # distribution, and that distribution is read from a SAMPLE of the pages
@@ -856,14 +863,23 @@ class UniversalParser:
                 block_lines_data.append({
                     "text": line_str.rstrip("\n"), "clean_text": clean_line,
                     "font_size": dominant, "is_mono": is_mono, "is_bold": is_bold,
+                    "bbox": line.bbox,
                 })
             if not block_lines_data:
                 continue
 
-            if bbox[1] <= page_rect.height * HEADER_FOOTER_BAND or \
-               bbox[3] >= page_rect.height * (1 - HEADER_FOOTER_BAND):
-                joined = " ".join(l["clean_text"] for l in block_lines_data)
-                page_texts_by_band[_normalize_for_repeat_check(joined)].append(page_num)
+            # A running header or footer is a SHORT block anchored at the
+            # top or bottom edge of the page.
+            #
+            # The band test is per line, using each line's own box. Testing
+            # the block's bounding box instead meant that a dense body
+            # paragraph which merely *started* near the top margin was
+            # treated as a header, and the whole of its text became the
+            # candidate — so a document whose pages differed only in
+            # their digits had every page deleted from it.
+            header_text = self._band_candidate(block_lines_data, page_rect.height)
+            if header_text is not None:
+                page_texts_by_band[_normalize_for_repeat_check(header_text)].append(page_num)
 
             mono_count = sum(1 for l in block_lines_data if l["is_mono"])
             # NOTE: "- " is deliberately NOT in this list. It's the single
@@ -1481,6 +1497,43 @@ class UniversalParser:
             return None
         header, *body = rows
         return "\n".join([header, " | ".join(["---"] * mode_count), *body])
+
+    @staticmethod
+    def _band_candidate(block_lines_data: list[dict], page_height: float) -> Optional[str]:
+        """The running header/footer this block carries, or None.
+
+        A running header is a SHORT block anchored at the top or bottom
+        edge of the page. Two conditions, and both matter:
+
+        * **Anchored.** The block's band-side line lies wholly inside
+          the band — its own box, not the block's. Testing the block's
+          bounding box instead meant that a dense body paragraph which
+          merely *started* near the top margin was treated as a header,
+          and the whole of its text became the candidate — so a
+          document whose pages differed only in their digits had every
+          page deleted from it.
+
+        * **Short.** A header is a line or two; a body paragraph is
+          not. This is the backstop for the case the geometry cannot
+          catch: a page whose whole body is one short line sitting in
+          the band is indistinguishable from a header by position
+          alone, and losing that line is a far smaller loss than losing
+          the document.
+        """
+        if len(block_lines_data) > HEADER_FOOTER_MAX_LINES:
+            return None
+        top_limit = page_height * HEADER_FOOTER_BAND
+        bottom_limit = page_height * (1 - HEADER_FOOTER_BAND)
+        anchored = (
+            all(line["bbox"][3] <= top_limit for line in block_lines_data)
+            or all(line["bbox"][1] >= bottom_limit for line in block_lines_data)
+        )
+        if not anchored:
+            return None
+        text = " ".join(l["clean_text"] for l in block_lines_data)
+        if len(text) > HEADER_FOOTER_MAX_CHARS:
+            return None
+        return text
 
     # -- vision: queue during parsing, resolve concurrently at the end ---
 
