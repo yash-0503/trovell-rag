@@ -191,7 +191,7 @@ class TestTheDocumentSurvives:
         inside it is the mirror image of the case above.
         """
         elements = UniversalParser().parse(
-            _make_pdf(pages=8, body=BODY_TAIL, body_top_pt=48.0, body_lines=34),
+            _make_pdf(pages=8, body=BODY_TAIL, body_top_pt=48.0, body_lines=60),
             "doc.pdf",
             "application/pdf",
         )
