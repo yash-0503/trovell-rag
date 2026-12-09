@@ -67,10 +67,21 @@ def api_key() -> str:
 _OPEN_ROUTES = frozenset({"/health", "/visualize"})
 
 
-def check_content_length(content_length_header: Optional[str]) -> None:
-    """Reject requests that advertise a body larger than MAX_UPLOAD_BYTES.
-    Checked on the Content-Length header before any bytes flow in;
-    uvicorn/h11 backpressure covers the lying-hostile case.
+def check_content_length(
+    content_length_header: Optional[str], limit: Optional[int] = None
+) -> None:
+    """Reject requests that advertise a body larger than the cap.
+
+    The cap is MAX_UPLOAD_BYTES unless `limit` says otherwise — a
+    route may have a tighter one, and the check is only meaningful
+    when it uses the cap the route would have applied.
+
+    This reads the header and nothing else. It only protects the disk
+    when it is called *before* the body is consumed: Starlette spools
+    a multipart body to a temp file while parsing it, so a check that
+    runs after the parse is a late notice, not a gate. The upload
+    middleware in trovell/main.py calls it before the parse; the
+    handlers call it again as a second line of defence.
     """
     if content_length_header is None:
         # No content-length: reject by default unless the operator
@@ -90,14 +101,22 @@ def check_content_length(content_length_header: Optional[str]) -> None:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="invalid Content-Length",
         ) from None
-    limit = max_upload_bytes()
-    if length > limit:
+    global_limit = max_upload_bytes()
+    effective = global_limit if limit is None else min(limit, global_limit)
+    if length > effective:
+        if effective == global_limit:
+            detail = (
+                f"upload exceeds MAX_UPLOAD_BYTES={effective} "
+                f"(got Content-Length={length})"
+            )
+        else:
+            detail = (
+                f"upload exceeds the {effective} byte limit for this endpoint "
+                f"(got Content-Length={length})"
+            )
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=(
-                f"upload exceeds MAX_UPLOAD_BYTES={limit} "
-                f"(got Content-Length={length})"
-            ),
+            detail=detail,
         )
 
 
