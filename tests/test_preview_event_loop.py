@@ -148,3 +148,25 @@ def test_preview_reports_the_skips_from_the_parse(app_with_mocks):
     body = res.json()
     assert body["skipped_elements"] == 2
     assert body["skipped_reasons"] == "page_parse_failed=2"
+
+
+def test_preview_rejects_excess_requests_before_parsing(app_with_mocks, monkeypatch):
+    app, parser, _, _ = app_with_mocks
+    parser.delay = 0.5
+    monkeypatch.setattr("trovell.main.PREVIEW_CONCURRENCY", 1)
+
+    async def scenario():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            first = asyncio.create_task(_post_preview(client))
+            while not parser.parse_started.is_set():
+                await asyncio.sleep(0.01)
+            second = await _post_preview(client)
+            first_response = await first
+            return first_response, second
+
+    first, second = asyncio.run(scenario())
+
+    assert first.status_code == 200, first.text
+    assert second.status_code == 503, second.text
+    assert second.json()["detail"] == "preview capacity is full; retry later"

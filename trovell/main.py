@@ -117,6 +117,24 @@ _ingest_semaphore = asyncio.Semaphore(INGEST_CONCURRENCY)
 PREVIEW_CONCURRENCY = max(1, env_int("PREVIEW_CONCURRENCY"))
 _preview_executor: Optional[ThreadPoolExecutor] = None
 _preview_executor_lock = threading.Lock()
+_preview_admission_lock = threading.Lock()
+_admitted_previews = 0
+
+
+def _try_admit_preview() -> bool:
+    """Reserve a preview slot without queuing a request or its file bytes."""
+    global _admitted_previews
+    with _preview_admission_lock:
+        if _admitted_previews >= PREVIEW_CONCURRENCY:
+            return False
+        _admitted_previews += 1
+        return True
+
+
+def _release_preview_slot() -> None:
+    global _admitted_previews
+    with _preview_admission_lock:
+        _admitted_previews -= 1
 
 
 def _get_preview_executor() -> ThreadPoolExecutor:
@@ -1134,7 +1152,14 @@ async def preview_chunks(
     # any exception into a 200 with an `error` body, and a rejected
     # request must not come back as a success.
     mode, config = _parse_chunking_overrides(chunking_mode, chunking_config)
+    admitted = False
     try:
+        # Reject excess requests before reading the upload into a bytes
+        # object or submitting closures to the executor's unbounded queue.
+        admitted = _try_admit_preview()
+        if not admitted:
+            raise HTTPException(503, "preview capacity is full; retry later")
+
         from trovell.smart_chunker import chunk_with_mode
 
         file_bytes = await file.read()
@@ -1253,6 +1278,9 @@ async def preview_chunks(
         # to the caller so internal file paths / source lines don't leak.
         log_redacted_traceback(e, where="preview_chunks")
         raise HTTPException(422, f"could not parse or chunk the document: {redacted_traceback(e)}") from e
+    finally:
+        if admitted:
+            _release_preview_slot()
 
 @app.get("/visualize", response_class=HTMLResponse)
 def get_visualizer_ui():
