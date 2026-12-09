@@ -1,5 +1,7 @@
 import asyncio
 import base64
+import contextvars
+import functools
 import logging
 import os
 import sys
@@ -7,6 +9,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
@@ -94,6 +97,56 @@ job_store = JobStore(db_path=str(data_path("JOB_DB_PATH", "jobs.db")))
 # on a self-hosted single-host deployment can starve Qdrant/Ollama.
 INGEST_CONCURRENCY = env_int("INGEST_CONCURRENCY")
 _ingest_semaphore = asyncio.Semaphore(INGEST_CONCURRENCY)
+
+# /preview runs its parse and chunk on a dedicated executor, not the
+# loop's default one.
+#
+# `asyncio.to_thread` uses the default executor, which is shared with
+# every other `to_thread` call in the process — /search's embedder
+# call, /ingest's ingestion, the retrieval lab. A preview of a large
+# document holds a worker for the whole parse (13 s for 300 pages of
+# text, up to VISION_TIMEOUT_SECONDS per image with a vision adapter),
+# and there is no cap on how many previews may run at once, so enough
+# of them would occupy every worker and make /search queue behind
+# them — the availability problem the off-loop fix was meant to
+# remove, recreated under load.
+#
+# A dedicated executor with a small, fixed number of workers bounds
+# the damage: previews can only ever occupy that many threads, and
+# the rest of the server's thread pool is untouched.
+PREVIEW_CONCURRENCY = max(1, env_int("PREVIEW_CONCURRENCY"))
+_preview_executor: Optional[ThreadPoolExecutor] = None
+_preview_executor_lock = threading.Lock()
+
+
+def _get_preview_executor() -> ThreadPoolExecutor:
+    """The thread pool /preview's blocking work runs on.
+
+    Built on first use and torn down with the app, so a reload starts
+    with a clean pool rather than a shut-down one.
+    """
+    global _preview_executor
+    with _preview_executor_lock:
+        if _preview_executor is None:
+            _preview_executor = ThreadPoolExecutor(
+                max_workers=PREVIEW_CONCURRENCY,
+                thread_name_prefix="preview",
+            )
+        return _preview_executor
+
+
+async def _run_in_preview_pool(func, *args, **kwargs):
+    """Run a blocking call on the preview executor.
+
+    `asyncio.to_thread` also copies the caller's context into the
+    worker thread, so the parse sees the same context the handler
+    does — `run_in_executor` does not do that on its own.
+    """
+    loop = asyncio.get_running_loop()
+    ctx = contextvars.copy_context()
+    call = functools.partial(ctx.run, func, *args, **kwargs)
+    return await loop.run_in_executor(_get_preview_executor(), call)
+
 
 # Config
 DB_TYPE = env_str("VECTOR_DB")
@@ -424,6 +477,14 @@ async def lifespan(app: FastAPI):
             _get_db().close()
         except Exception as exc:  # pragma: no cover - shutdown path
             log.warning("could not close the vector store: %s", exc)
+        # H1 — the preview pool's worker threads. They are idle after the
+        # last request, but they are still threads; a reload would
+        # otherwise leave the old ones behind.
+        global _preview_executor
+        with _preview_executor_lock:
+            executor, _preview_executor = _preview_executor, None
+        if executor is not None:
+            executor.shutdown(wait=False)
 
 
 app = FastAPI(title="Trovell", lifespan=lifespan)
@@ -1101,10 +1162,20 @@ async def preview_chunks(
             # document comes back with no chunks; without this, "no chunks"
             # and "nothing to read" look the same.
             skipped = dict(getattr(parser, "last_parse_skipped", {}) or {})
-            return raw, skipped
+            # H1 — the OCR failure count is per-thread (see
+            # trovell/ocr_adapter.py), so it is read here, on the thread
+            # that ran the OCR. Read from the event loop it would be
+            # another request's count, or zero.
+            ocr_failures = int(getattr(parser, "last_parse_ocr_failures", 0) or 0)
+            return raw, skipped, ocr_failures
 
-        # H1 — the parse no longer blocks the event loop.
-        raw_elements, skipped = await asyncio.to_thread(_parse_and_skipped)
+        # H1 — the parse no longer blocks the event loop, and it runs on
+        # the preview pool rather than the shared default executor, so
+        # a batch of previews cannot take the workers /search and
+        # /ingest use.
+        raw_elements, skipped, ocr_failures = await _run_in_preview_pool(
+            _parse_and_skipped
+        )
 
         # 2. Smart Chunk — 2026-10-17: was `chunk_elements` (legacy direct
         # call). Now routes through the dispatcher so /preview matches
@@ -1114,7 +1185,7 @@ async def preview_chunks(
         # work (a 300-page document is thousands of chunks), so it runs
         # in a thread too. It keeps no thread-local state, so unlike the
         # parse it does not need to share a thread with anything else.
-        smart_chunks = await asyncio.to_thread(
+        smart_chunks = await _run_in_preview_pool(
             chunk_with_mode,
             raw_elements, doc_id="preview", file_name=upload_name,
             mode=mode, config=config,
@@ -1166,6 +1237,11 @@ async def preview_chunks(
                 if skipped
                 else {}
             ),
+            # H1 — the pages OCR could not read. A preview is a dry run
+            # of the ingest, and the ingest reports this; a preview that
+            # did not would show a document with pages missing and no
+            # indication of why.
+            **({"ocr_failures": ocr_failures} if ocr_failures else {}),
         }
     except HTTPException:
         # A rejected request (size, MIME, chunking override) keeps its

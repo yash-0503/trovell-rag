@@ -132,6 +132,13 @@ DEFAULTS: Dict[str, str] = {
     "VISION_TIMEOUT_SECONDS": "180",
     "VISION_MAX_RETRIES": "2",
     "VISION_RETRY_BASE_DELAY": "1.0",
+    # H2 — the cap on the image bytes the parser holds for vision calls
+    # that have not run yet. The queue keeps one downscaled JPEG per
+    # image (1280px longest edge); past this many bytes the pending
+    # calls are resolved instead of accumulating, so the memory a
+    # document costs is bounded by this rather than by its page count.
+    # 0 disables the cap.
+    "MAX_VISION_QUEUE_BYTES": str(64 * 1024 * 1024),
     # -- OCR (opt-in: the `ocr` extra is not installed by default) --------
     "OCR_ENABLED": "0",
     "OCR_PROVIDER": "tesseract",
@@ -221,6 +228,10 @@ DEFAULTS: Dict[str, str] = {
     # document's structure, and a 100 MB document is thousands of
     # chunks of JSON.
     "MAX_PREVIEW_CHUNKS": "500",
+    # How many /preview requests may parse at once. Previews run on a
+    # thread pool of their own so they cannot take the workers that
+    # /search and /ingest use; this is that pool's size.
+    "PREVIEW_CONCURRENCY": "2",
     "JOB_RETENTION_SECONDS": "86400",
     "RETRIEVAL_LAB_MAX_SESSIONS": "16",
 }
