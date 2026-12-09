@@ -372,6 +372,7 @@ class UniversalParser:
         state = self._parse_state()
         state["calls"] = 0
         state["pending"] = []
+        state["pending_bytes"] = 0
         state["skipped"] = {}
         # The OCR adapter counts the pages it could not read; the count
         # is read by the ingest so a document with unreadable pages is
@@ -492,7 +493,9 @@ class UniversalParser:
         """
         state = getattr(self._local, "state", None)
         if state is None:
-            state = {"calls": 0, "pending": [], "skipped": {}}
+            # "pending_bytes" — H2 — is the accumulated size of the
+            # queued image data, so the queue can be capped by bytes.
+            state = {"calls": 0, "pending": [], "pending_bytes": 0, "skipped": {}}
             self._local.state = state
         return state
 
@@ -1593,13 +1596,39 @@ class UniversalParser:
             return
 
         state["calls"] += 1
-        # Keep originals only when OCR has not already supplied a result;
-        # otherwise the queued item retains only the downscaled bytes.
-        fallback_bytes = image_bytes if ocr_text is None else None
+        # H2 — the queue holds the *downscaled* bytes only. It used to
+        # hold the full-resolution original as well, for the OCR
+        # fallback to read if the vision call failed. That was the
+        # whole cost of the queue: a 150-dpi page render is 5.5 MB of
+        # PNG, so 30 scanned pages retained 166 MB and 1,000 pages
+        # retained 5.5 GB — all at once, for the whole parse.
+        #
+        # The original was never actually needed. The fallback can only
+        # run when an OCR adapter is configured, and when one is, OCR
+        # has already read the original at queue time (the result is
+        # carried in `ocr_text`), so the bytes are spent. With no OCR
+        # adapter the fallback cannot run at all — the original was
+        # retained for a reader that did not exist.
+        #
+        # The downscaled JPEG is what the vision call is made with
+        # anyway, and it is what the OCR fallback reads from now on.
+        # OCR on a 1280px image is no worse than OCR on a full-page
+        # render, and the queue's memory drops by the size ratio
+        # between them.
         state["pending"].append(
-            (element, fallback_bytes, downscaled_bytes, downscaled_mime, context, digest,
+            (element, downscaled_bytes, downscaled_mime, context, digest,
              truncate_summary, max_tokens, ocr_text)
         )
+        # H2 — and the queue is capped by accumulated bytes, so the
+        # remaining growth is bounded rather than proportional to the
+        # document. When the cap is reached the pending calls are
+        # resolved now — the vision calls still run concurrently, they
+        # just start earlier — so nothing is dropped and nothing is
+        # kept alive that does not have to be.
+        state["pending_bytes"] += len(downscaled_bytes)
+        queue_cap = env_int("MAX_VISION_QUEUE_BYTES")
+        if queue_cap > 0 and state["pending_bytes"] >= queue_cap:
+            self._resolve_pending_vision()
 
     def _resolve_pending_vision(self) -> None:
         """Runs all queued vision calls concurrently (bounded thread pool)
@@ -1610,7 +1639,7 @@ class UniversalParser:
             return
 
         def _call(item):
-            (element, original_bytes, vision_bytes, mime, context, digest,
+            (element, vision_bytes, mime, context, digest,
              truncate_summary, max_tokens, ocr_text) = item
             try:
                 caption = self._describe_with_retry(
@@ -1619,8 +1648,10 @@ class UniversalParser:
             except Exception as e:
                 log.warning("Vision caption failed (%s: %s)", type(e).__name__, e)
                 # The image comes back with the failure so the OCR
-                # fallback can recover the content.
-                return element, digest, None, original_bytes, ocr_text
+                # fallback can recover the content. H2 — it is the
+                # downscaled image, not the full-resolution original:
+                # the original is not kept any more.
+                return element, digest, None, vision_bytes, ocr_text
             if truncate_summary:
                 caption = self._truncate_caption(caption)
             return element, digest, caption, None, ""
@@ -1639,6 +1670,7 @@ class UniversalParser:
                 self._vision_cache[digest] = caption
 
         self._parse_state()["pending"] = []
+        self._parse_state()["pending_bytes"] = 0
 
     def _ocr_fallback(self, element: ParsedElement,
                       image_bytes: Optional[bytes], ocr_text: Optional[str] = None) -> bool:
@@ -1649,6 +1681,13 @@ class UniversalParser:
         a failed caption becomes a recovered page rather than a lost
         one. `ocr_text` is what OCR already read from this image, if
         anything, so the fallback does not run OCR twice.
+
+        H2 — `image_bytes` is the *downscaled* image: the same bytes the
+        vision call was made with. The full-resolution original is not
+        kept for this any more, because keeping it for every queued
+        image is what made a scanned document cost gigabytes of memory.
+        OCR reads a 1280px image at least as well as it reads a
+        full-page render.
 
         Returns whether the content was recovered.
         """

@@ -35,6 +35,24 @@ def _element(text: str = "A paragraph of text.") -> ParsedElement:
     return ParsedElement(type="paragraph", text=text, page=1)
 
 
+def _png_bytes(width: int = 600, height: int = 800) -> bytes:
+    """A real PNG, big enough that the downscale is visible.
+
+    Noise, so the PNG is much larger than the JPEG the vision queue
+    actually keeps — which is the whole point of the H2 assertion.
+    """
+    import io
+    import random
+
+    from PIL import Image
+
+    raw = random.Random(0).randbytes(width * height * 3)
+    img = Image.frombytes("RGB", (width, height), raw)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
 @pytest.fixture
 def app_with_mocks(monkeypatch):
     """The API with the parser, embedder and store replaced by stubs."""
@@ -357,16 +375,27 @@ def test_common_vision_queue_uses_ocr_before_vision():
     assert parser._parse_state()["pending"] == []
 
 
-def test_common_vision_queue_does_not_retain_original_after_ocr():
+def test_common_vision_queue_never_retains_the_original():
+    """H2 — the queue holds the downscaled image, never the original.
+
+    The original used to be kept for the OCR fallback to read if the
+    vision call failed. It was never read: the fallback needs an OCR
+    adapter, and when there is one, OCR has already read the original
+    at queue time. All it did was cost a full-resolution copy of every
+    queued image — 5.5 MB per scanned page.
+    """
     ocr = MagicMock()
     ocr.transcribe.return_value = "x"
     vision = MagicMock()
     parser = UniversalParser(vision_adapter=vision, ocr_adapter=ocr)
     element = _element("")
 
-    parser._queue_vision_caption(element, b"full-resolution-image", "image/png")
+    original = _png_bytes()
+    parser._queue_vision_caption(element, original, "image/png")
 
-    assert parser._parse_state()["pending"][0][1] is None
+    queued = parser._parse_state()["pending"][0]
+    assert queued[1] is not original, "the full-resolution original is still queued"
+    assert len(queued[1]) < len(original), "the queued image is not smaller than the original"
 
 
 def test_concurrent_reingest_of_one_document_leaves_one_version(local_store):
