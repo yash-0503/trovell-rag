@@ -69,8 +69,13 @@ _OPEN_ROUTES = frozenset({"/health", "/visualize"})
 
 def check_content_length(content_length_header: Optional[str]) -> None:
     """Reject requests that advertise a body larger than MAX_UPLOAD_BYTES.
-    Checked on the Content-Length header before any bytes flow in;
-    uvicorn/h11 backpressure covers the lying-hostile case.
+
+    This reads the header and nothing else. It only protects the disk
+    when it is called *before* the body is consumed: Starlette spools
+    a multipart body to a temp file while parsing it, so a check that
+    runs after the parse is a late notice, not a gate. The upload
+    middleware in trovell/main.py calls it before the parse; the
+    handlers call it again as a second line of defence.
     """
     if content_length_header is None:
         # No content-length: reject by default unless the operator

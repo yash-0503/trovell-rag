@@ -542,6 +542,47 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+class UploadSizeMiddleware(BaseHTTPMiddleware):
+    """Refuse an oversize multipart upload before the body is read.
+
+    FastAPI resolves the `File(...)` dependencies of a route *before*
+    the handler body runs, so a Content-Length check inside the
+    handler fires only after Starlette has parsed the whole multipart
+    body — and parsing spools it to a temp file on disk. A client
+    that advertises a gigabyte therefore gets the disk used and then
+    gets its 413. This middleware sees the request before that parse,
+    so the rejection happens while the body is still on the wire.
+
+    Only multipart is checked: that is the one shape Starlette writes
+    to disk while parsing it. The other request bodies are small JSON
+    documents.
+    """
+
+    async def dispatch(self, request, call_next):
+        content_type = request.headers.get("content-type", "")
+        if content_type.partition(";")[0].strip().lower() == "multipart/form-data":
+            try:
+                check_content_length(request.headers.get("content-length"))
+            except HTTPException as exc:
+                # An HTTPException raised here is not caught by
+                # FastAPI's exception handler — this middleware sits
+                # outside the router — so the rejection is rendered by
+                # hand, with the same {"detail": ...} body the handler
+                # would have produced.
+                from fastapi.responses import JSONResponse
+
+                return JSONResponse(
+                    status_code=exc.status_code,
+                    content={"detail": exc.detail},
+                    headers=exc.headers or {},
+                )
+        return await call_next(request)
+
+
+# Starlette runs the most recently added middleware first. UploadSize
+# is registered before APIKey so the bearer-token check runs first: an
+# unauthenticated client is turned away before its body is looked at.
+app.add_middleware(UploadSizeMiddleware)
 app.add_middleware(APIKeyMiddleware)
 
 
@@ -936,9 +977,11 @@ async def ingest(
     on every chunk as `chunking_strategy`, so a corpus with mixed
     strategies stays auditable.
     """
-    # Reject oversize uploads BEFORE any bytes are read into memory.
-    # check_content_length() inspects Content-Length; check_payload_size()
-    # re-verifies after the read in case the client lied about length.
+    # The oversize-upload gate is UploadSizeMiddleware: it refuses the
+    # request on the Content-Length header before the body is parsed.
+    # This second check re-reads the same header, and
+    # check_payload_size() re-verifies the byte count after the read in
+    # case the client lied about the length.
     check_content_length(request.headers.get("content-length"))
     if not files:
         raise HTTPException(422, "No files provided")
