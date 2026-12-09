@@ -372,6 +372,7 @@ class UniversalParser:
         state = self._parse_state()
         state["calls"] = 0
         state["pending"] = []
+        state["pending_bytes"] = 0
         state["skipped"] = {}
         # The OCR adapter counts the pages it could not read; the count
         # is read by the ingest so a document with unreadable pages is
@@ -492,7 +493,7 @@ class UniversalParser:
         """
         state = getattr(self._local, "state", None)
         if state is None:
-            state = {"calls": 0, "pending": [], "skipped": {}}
+            state = {"calls": 0, "pending": [], "pending_bytes": 0, "skipped": {}}
             self._local.state = state
         return state
 
@@ -1592,14 +1593,23 @@ class UniversalParser:
             element.skipped_reason = "vision_budget_exhausted"
             return
 
-        state["calls"] += 1
         # Keep originals only when OCR has not already supplied a result;
         # otherwise the queued item retains only the downscaled bytes.
         fallback_bytes = image_bytes if ocr_text is None else None
+        queued_bytes = len(downscaled_bytes) + len(fallback_bytes or b"")
+        max_queue_bytes = max(0, env_int("MAX_VISION_QUEUE_BYTES"))
+        if (max_queue_bytes and state["pending"]
+                and state["pending_bytes"] + queued_bytes > max_queue_bytes):
+            self._resolve_pending_vision()
+
+        state["calls"] += 1
         state["pending"].append(
             (element, fallback_bytes, downscaled_bytes, downscaled_mime, context, digest,
              truncate_summary, max_tokens, ocr_text)
         )
+        state["pending_bytes"] += queued_bytes
+        if max_queue_bytes and state["pending_bytes"] >= max_queue_bytes:
+            self._resolve_pending_vision()
 
     def _resolve_pending_vision(self) -> None:
         """Runs all queued vision calls concurrently (bounded thread pool)
@@ -1638,7 +1648,9 @@ class UniversalParser:
                 element.text = caption
                 self._vision_cache[digest] = caption
 
-        self._parse_state()["pending"] = []
+        state = self._parse_state()
+        state["pending"] = []
+        state["pending_bytes"] = 0
 
     def _ocr_fallback(self, element: ParsedElement,
                       image_bytes: Optional[bytes], ocr_text: Optional[str] = None) -> bool:

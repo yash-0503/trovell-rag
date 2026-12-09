@@ -34,39 +34,73 @@ from __future__ import annotations
 import io
 import logging
 import os
+import threading
 from typing import Optional, Tuple
 
 log = logging.getLogger("ingest.ocr")
 
-__all__ = ["TesseractOCRAdapter", "RapidOCRAdapter", "build_ocr_adapter"]
+__all__ = [
+    "OcrFailureCounter",
+    "TesseractOCRAdapter",
+    "RapidOCRAdapter",
+    "build_ocr_adapter",
+]
 
 
-class TesseractOCRAdapter:
+class OcrFailureCounter:
+    """The failure accounting shared by both OCR adapters.
+
+    An OCR failure used to be invisible: the adapter returned an empty
+    string, the page contributed no text, and the document was
+    reported as ingested. The count is what lets the ingest say so.
+
+    The count is **per thread**, which is what makes it per document.
+    The adapter is a process-wide singleton shared by every request,
+    and two documents can be parsed at the same time — `/ingest` runs
+    INGEST_CONCURRENCY parses at once, and `/preview` parses on a
+    thread of its own. A single counter on the adapter was shared by
+    all of them: one document's reset wiped another's count, and one
+    document's failures were reported against another.
+
+    Every OCR call for a document happens on that document's parse
+    thread (the vision calls are threaded, the OCR ones are not), so a
+    thread-local counter is a per-document counter. Read it on the
+    thread that ran the parse — the same rule as the parser's other
+    per-parse state.
+    """
+
+    def __init__(self) -> None:
+        self._local = threading.local()
+
+    @property
+    def failures(self) -> int:
+        """How many pages did not come back."""
+        return getattr(self._local, "failures", 0)
+
+    @property
+    def last_error(self) -> str:
+        """Why the last page did not come back."""
+        return getattr(self._local, "last_error", "")
+
+    def _record_failure(self, reason: str) -> None:
+        self._local.failures = self.failures + 1
+        self._local.last_error = reason
+
+    def reset_failures(self) -> None:
+        """Start counting again — called at the start of each document,
+        on the thread that will parse it."""
+        self._local.failures = 0
+        self._local.last_error = ""
+
+
+class TesseractOCRAdapter(OcrFailureCounter):
     # -- failure accounting ------------------------------------------------
     #
     # An OCR failure used to be invisible: the adapter returned an empty
     # string, the page contributed no text, and the document was
     # reported as ingested. The count is what lets the ingest say so.
-
-    @property
-    def failures(self) -> int:
-        """How many pages did not come back."""
-        return getattr(self, "_failures", 0)
-
-    @property
-    def last_error(self) -> str:
-        """Why the last page did not come back."""
-        return getattr(self, "_last_error", "")
-
-    def _record_failure(self, reason: str) -> None:
-        self._failures = getattr(self, "_failures", 0) + 1
-        self._last_error = reason
-
-    def reset_failures(self) -> None:
-        """Start counting again — called at the start of each document."""
-        self._failures = 0
-        self._last_error = ""
-
+    # The accounting itself lives in OcrFailureCounter, which both
+    # adapters share.
 
     """Synchronous single-image text extraction via Tesseract. Use this
     when the vision adapter isn't configured (no Ollama vision model,
@@ -80,6 +114,7 @@ class TesseractOCRAdapter:
 
     def __init__(self, lang: str = "eng", tesseract_cmd: Optional[str] = None,
                  timeout: float = 30.0):
+        super().__init__()
         try:
             import pytesseract
         except ImportError as exc:
@@ -152,32 +187,14 @@ class TesseractOCRAdapter:
             return False
 
 
-class RapidOCRAdapter:
+class RapidOCRAdapter(OcrFailureCounter):
     # -- failure accounting ------------------------------------------------
     #
     # An OCR failure used to be invisible: the adapter returned an empty
     # string, the page contributed no text, and the document was
     # reported as ingested. The count is what lets the ingest say so.
-
-    @property
-    def failures(self) -> int:
-        """How many pages did not come back."""
-        return getattr(self, "_failures", 0)
-
-    @property
-    def last_error(self) -> str:
-        """Why the last page did not come back."""
-        return getattr(self, "_last_error", "")
-
-    def _record_failure(self, reason: str) -> None:
-        self._failures = getattr(self, "_failures", 0) + 1
-        self._last_error = reason
-
-    def reset_failures(self) -> None:
-        """Start counting again — called at the start of each document."""
-        self._failures = 0
-        self._last_error = ""
-
+    # The accounting itself lives in OcrFailureCounter, which both
+    # adapters share.
 
     """PP-OCRv4 via ONNX Runtime. No system binary, no model download.
 
@@ -196,6 +213,7 @@ class RapidOCRAdapter:
     SUPPORTED_LANGS = frozenset({"eng", "en", "chi", "ch", "zh", "zho"})
 
     def __init__(self, lang: str = "eng", timeout: float = 30.0):
+        super().__init__()
         try:
             from rapidocr_onnxruntime import RapidOCR
         except ImportError as exc:

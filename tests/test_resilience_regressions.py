@@ -369,6 +369,40 @@ def test_common_vision_queue_does_not_retain_original_after_ocr():
     assert parser._parse_state()["pending"][0][1] is None
 
 
+def test_vision_queue_flushes_before_exceeding_byte_budget(monkeypatch):
+    monkeypatch.setenv("MAX_VISION_QUEUE_BYTES", "12")
+    parser = UniversalParser(vision_adapter=object())
+    described = []
+    parser._downscale_for_vision = lambda image: (image, "image/png")
+    parser._describe_with_retry = lambda *args: described.append(args[0]) or "caption"
+
+    parser._queue_vision_caption(_element(""), b"one!", "image/png")
+    assert parser._parse_state()["pending_bytes"] == 8
+
+    parser._queue_vision_caption(_element(""), b"two!", "image/png")
+    assert len(described) == 1
+    assert len(parser._parse_state()["pending"]) == 1
+    assert parser._parse_state()["pending_bytes"] == 8
+
+    parser._resolve_pending_vision()
+    assert len(described) == 2
+    assert parser._parse_state()["pending_bytes"] == 0
+
+
+def test_vision_queue_resolves_single_image_at_byte_budget(monkeypatch):
+    monkeypatch.setenv("MAX_VISION_QUEUE_BYTES", "8")
+    parser = UniversalParser(vision_adapter=object())
+    described = []
+    parser._downscale_for_vision = lambda image: (image, "image/png")
+    parser._describe_with_retry = lambda *args: described.append(args[0]) or "caption"
+
+    parser._queue_vision_caption(_element(""), b"large", "image/png")
+
+    assert described == [b"large"]
+    assert parser._parse_state()["pending"] == []
+    assert parser._parse_state()["pending_bytes"] == 0
+
+
 def test_concurrent_reingest_of_one_document_leaves_one_version(local_store):
     """Two ingests of the same document at the same time used to delete
     each other's chunks, leaving a mix of two versions."""
