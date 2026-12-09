@@ -1083,17 +1083,39 @@ async def preview_chunks(
         check_mime(mime)
 
         # 1. Parse using the new universal parser
-        raw_elements = parser.parse(file_bytes, upload_name, mime)
-        # What the parser could not read. A preview of a scanned
-        # document comes back with no chunks; without this, "no chunks"
-        # and "nothing to read" look the same.
-        skipped = dict(getattr(parser, "last_parse_skipped", {}) or {})
+        # H1 — the parse is synchronous, and it used to run on the event
+        # loop: one preview froze the whole server (/health stopped
+        # answering, /search queued behind it) for the whole parse —
+        # 13 s for 300 pages of text, and up to VISION_TIMEOUT_SECONDS
+        # per image when a vision adapter is configured. Run it in a
+        # worker thread instead, like /ingest already does.
+        def _parse_and_skipped():
+            # H1 — the parse itself, off the event loop.
+            raw = parser.parse(file_bytes, upload_name, mime)
+            # H1 — read the skip state on the SAME thread that parsed.
+            # `parser.last_parse_skipped` reads the parser's thread-local
+            # parse state, so reading it back on the event loop would
+            # return the loop thread's state — always empty — and every
+            # preview would report "nothing was skipped".
+            # What the parser could not read. A preview of a scanned
+            # document comes back with no chunks; without this, "no chunks"
+            # and "nothing to read" look the same.
+            skipped = dict(getattr(parser, "last_parse_skipped", {}) or {})
+            return raw, skipped
+
+        # H1 — the parse no longer blocks the event loop.
+        raw_elements, skipped = await asyncio.to_thread(_parse_and_skipped)
 
         # 2. Smart Chunk — 2026-10-17: was `chunk_elements` (legacy direct
         # call). Now routes through the dispatcher so /preview matches
         # /jobs + /ingest + /retrieval_lab/prepare. mode='auto' resolves
         # to PRESETS['precise'] after the P0 dispatcher fix.
-        smart_chunks = chunk_with_mode(
+        # H1 — the chunker is the other half of this handler's blocking
+        # work (a 300-page document is thousands of chunks), so it runs
+        # in a thread too. It keeps no thread-local state, so unlike the
+        # parse it does not need to share a thread with anything else.
+        smart_chunks = await asyncio.to_thread(
+            chunk_with_mode,
             raw_elements, doc_id="preview", file_name=upload_name,
             mode=mode, config=config,
         )
