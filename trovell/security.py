@@ -67,8 +67,14 @@ def api_key() -> str:
 _OPEN_ROUTES = frozenset({"/health", "/visualize"})
 
 
-def check_content_length(content_length_header: Optional[str]) -> None:
-    """Reject requests that advertise a body larger than MAX_UPLOAD_BYTES.
+def check_content_length(
+    content_length_header: Optional[str], limit: Optional[int] = None
+) -> None:
+    """Reject requests that advertise a body larger than the cap.
+
+    The cap is MAX_UPLOAD_BYTES unless `limit` says otherwise — a
+    route may have a tighter one, and the check is only meaningful
+    when it uses the cap the route would have applied.
 
     This reads the header and nothing else. It only protects the disk
     when it is called *before* the body is consumed: Starlette spools
@@ -95,14 +101,22 @@ def check_content_length(content_length_header: Optional[str]) -> None:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="invalid Content-Length",
         ) from None
-    limit = max_upload_bytes()
-    if length > limit:
+    global_limit = max_upload_bytes()
+    effective = global_limit if limit is None else min(limit, global_limit)
+    if length > effective:
+        if effective == global_limit:
+            detail = (
+                f"upload exceeds MAX_UPLOAD_BYTES={effective} "
+                f"(got Content-Length={length})"
+            )
+        else:
+            detail = (
+                f"upload exceeds the {effective} byte limit for this endpoint "
+                f"(got Content-Length={length})"
+            )
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=(
-                f"upload exceeds MAX_UPLOAD_BYTES={limit} "
-                f"(got Content-Length={length})"
-            ),
+            detail=detail,
         )
 
 

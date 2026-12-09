@@ -542,6 +542,20 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+# A queued document is held in the job store as base64 in a SQLite row
+# until a worker picks it up, so it gets a tighter cap than the inline
+# path: the whole document sits in the job DB. 50 MB is the ceiling the
+# v0 contract test asserts.
+_ASYNC_JOB_MAX_BYTES = 50 * 1024 * 1024
+
+# Per-path upload caps, applied before the body is parsed. A path that
+# is not listed gets MAX_UPLOAD_BYTES. /jobs is tighter because the
+# whole document has to fit in a job-DB row — the gate has to refuse
+# the body before it is spooled, or the route's own cap is still
+# enforced after the disk was used.
+_UPLOAD_PATH_LIMITS = {"/jobs": _ASYNC_JOB_MAX_BYTES}
+
+
 class UploadSizeMiddleware(BaseHTTPMiddleware):
     """Refuse an oversize multipart upload before the body is read.
 
@@ -561,8 +575,15 @@ class UploadSizeMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         content_type = request.headers.get("content-type", "")
         if content_type.partition(";")[0].strip().lower() == "multipart/form-data":
+            # The cap that applies is the route's, not just the global
+            # one: a route with a tighter limit must be refused on
+            # that limit, before its body is spooled.
+            path = request.url.path.rstrip("/") or "/"
             try:
-                check_content_length(request.headers.get("content-length"))
+                check_content_length(
+                    request.headers.get("content-length"),
+                    limit=_UPLOAD_PATH_LIMITS.get(path),
+                )
             except HTTPException as exc:
                 # An HTTPException raised here is not caught by
                 # FastAPI's exception handler — this middleware sits
@@ -1080,12 +1101,6 @@ async def ingest(
 # JobStore.claim_next() / release_stale_claims(), which did not exist.
 # Both are implemented now.
 
-# A queued document is held in the job store as base64 in a SQLite row
-# until a worker picks it up, so it gets a tighter cap than the inline
-# path: the whole document sits in the job DB. 50 MB is the ceiling the
-# v0 contract test asserts.
-_ASYNC_JOB_MAX_BYTES = 50 * 1024 * 1024
-
 
 @app.post("/jobs", status_code=202)
 async def enqueue_job(
@@ -1109,7 +1124,13 @@ async def enqueue_job(
     HTTP connection open for that is how a client times out and then
     uploads the same file three times.
     """
-    check_content_length(request.headers.get("content-length"))
+    # Second line of defence: the upload middleware already refused an
+    # oversize /jobs body before it was parsed, on this route's own
+    # cap. This re-checks it for the case where the client under-declared
+    # its length.
+    check_content_length(
+        request.headers.get("content-length"), limit=_ASYNC_JOB_MAX_BYTES
+    )
     mode, config = _parse_chunking_overrides(chunking_mode, chunking_config)
 
     file_bytes = await file.read()

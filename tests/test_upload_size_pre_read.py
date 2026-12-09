@@ -61,10 +61,10 @@ def app_with_mocks(monkeypatch):
     return app, parser, embedder, db
 
 
-def _multipart_body(payload: bytes = b"x" * 64) -> bytes:
+def _multipart_body(payload: bytes = b"x" * 64, field: str = "files") -> bytes:
     return (
         f"--{BOUNDARY}\r\n"
-        'Content-Disposition: form-data; name="files"; filename="a.pdf"\r\n'
+        f'Content-Disposition: form-data; name="{field}"; filename="a.pdf"\r\n'
         "Content-Type: application/pdf\r\n\r\n"
     ).encode() + payload + f"\r\n--{BOUNDARY}--\r\n".encode()
 
@@ -150,7 +150,7 @@ def test_the_jobs_endpoint_refuses_an_oversize_upload_before_reading_it(
     app, _, _, _ = app_with_mocks
     monkeypatch.setenv("MAX_UPLOAD_BYTES", "1000")
 
-    body = _multipart_body()
+    body = _multipart_body(field="file")
     status, bytes_read, payload = _call_asgi(
         app, "/jobs", _upload_headers(len(body) + 5000), body
     )
@@ -174,6 +174,49 @@ def test_a_chunked_upload_is_refused_before_the_body_is_read(
     assert status == 411
     assert bytes_read == 0, "the body was read before the upload was refused"
     assert "Content-Length" in json.loads(payload)["detail"]
+
+
+def test_a_jobs_upload_between_the_two_caps_is_refused_before_the_body_is_read(
+    app_with_mocks, monkeypatch
+):
+    """/jobs has its own cap (50 MB) below the global one (100 MB).
+
+    A request that is over the route's cap but under the global cap
+    must still be refused before the body is parsed — otherwise the
+    route's own check only fires once the body has been spooled.
+    """
+    app, _, _, _ = app_with_mocks
+    monkeypatch.setenv("MAX_UPLOAD_BYTES", str(100 * 1024 * 1024))
+
+    body = _multipart_body(field="file")
+    advertised = 60 * 1024 * 1024  # over the 50 MB route cap, under the 100 MB global cap
+    status, bytes_read, payload = _call_asgi(
+        app, "/jobs", _upload_headers(advertised), body
+    )
+
+    assert status == 413
+    assert bytes_read == 0, "the body was read before the upload was refused"
+    assert "limit" in json.loads(payload)["detail"]
+
+
+def test_a_jobs_upload_under_the_route_cap_is_not_refused(
+    app_with_mocks, monkeypatch
+):
+    """The tighter /jobs cap must not reject what it allows: a request
+    under both caps reaches the handler."""
+    app, _, _, _ = app_with_mocks
+    monkeypatch.setenv("MAX_UPLOAD_BYTES", str(100 * 1024 * 1024))
+
+    # Real PDF magic bytes, so the handler's own mime check passes and
+    # the request reaches the enqueue.
+    body = _multipart_body(payload=b"%PDF-1.4\n%%EOF", field="file")
+    status, bytes_read, payload = _call_asgi(
+        app, "/jobs", _upload_headers(40 * 1024 * 1024), body
+    )
+
+    assert status == 202
+    assert bytes_read > 0
+    assert json.loads(payload)["job_id"]
 
 
 # ---------------------------------------------------------------------------
