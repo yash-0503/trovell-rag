@@ -1,5 +1,7 @@
 import asyncio
 import base64
+import contextvars
+import functools
 import logging
 import os
 import sys
@@ -7,6 +9,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
@@ -94,6 +97,74 @@ job_store = JobStore(db_path=str(data_path("JOB_DB_PATH", "jobs.db")))
 # on a self-hosted single-host deployment can starve Qdrant/Ollama.
 INGEST_CONCURRENCY = env_int("INGEST_CONCURRENCY")
 _ingest_semaphore = asyncio.Semaphore(INGEST_CONCURRENCY)
+
+# /preview runs its parse and chunk on a dedicated executor, not the
+# loop's default one.
+#
+# `asyncio.to_thread` uses the default executor, which is shared with
+# every other `to_thread` call in the process — /search's embedder
+# call, /ingest's ingestion, the retrieval lab. A preview of a large
+# document holds a worker for the whole parse (13 s for 300 pages of
+# text, up to VISION_TIMEOUT_SECONDS per image with a vision adapter),
+# and there is no cap on how many previews may run at once, so enough
+# of them would occupy every worker and make /search queue behind
+# them — the availability problem the off-loop fix was meant to
+# remove, recreated under load.
+#
+# A dedicated executor with a small, fixed number of workers bounds
+# the damage: previews can only ever occupy that many threads, and
+# the rest of the server's thread pool is untouched.
+PREVIEW_CONCURRENCY = max(1, env_int("PREVIEW_CONCURRENCY"))
+_preview_executor: Optional[ThreadPoolExecutor] = None
+_preview_executor_lock = threading.Lock()
+_preview_admission_lock = threading.Lock()
+_admitted_previews = 0
+
+
+def _try_admit_preview() -> bool:
+    """Reserve a preview slot without queuing a request or its file bytes."""
+    global _admitted_previews
+    with _preview_admission_lock:
+        if _admitted_previews >= PREVIEW_CONCURRENCY:
+            return False
+        _admitted_previews += 1
+        return True
+
+
+def _release_preview_slot() -> None:
+    global _admitted_previews
+    with _preview_admission_lock:
+        _admitted_previews -= 1
+
+
+def _get_preview_executor() -> ThreadPoolExecutor:
+    """The thread pool /preview's blocking work runs on.
+
+    Built on first use and torn down with the app, so a reload starts
+    with a clean pool rather than a shut-down one.
+    """
+    global _preview_executor
+    with _preview_executor_lock:
+        if _preview_executor is None:
+            _preview_executor = ThreadPoolExecutor(
+                max_workers=PREVIEW_CONCURRENCY,
+                thread_name_prefix="preview",
+            )
+        return _preview_executor
+
+
+async def _run_in_preview_pool(func, *args, **kwargs):
+    """Run a blocking call on the preview executor.
+
+    `asyncio.to_thread` also copies the caller's context into the
+    worker thread, so the parse sees the same context the handler
+    does — `run_in_executor` does not do that on its own.
+    """
+    loop = asyncio.get_running_loop()
+    ctx = contextvars.copy_context()
+    call = functools.partial(ctx.run, func, *args, **kwargs)
+    return await loop.run_in_executor(_get_preview_executor(), call)
+
 
 # Config
 DB_TYPE = env_str("VECTOR_DB")
@@ -424,6 +495,14 @@ async def lifespan(app: FastAPI):
             _get_db().close()
         except Exception as exc:  # pragma: no cover - shutdown path
             log.warning("could not close the vector store: %s", exc)
+        # H1 — the preview pool's worker threads. They are idle after the
+        # last request, but they are still threads; a reload would
+        # otherwise leave the old ones behind.
+        global _preview_executor
+        with _preview_executor_lock:
+            executor, _preview_executor = _preview_executor, None
+        if executor is not None:
+            executor.shutdown(wait=False)
 
 
 app = FastAPI(title="Trovell", lifespan=lifespan)
@@ -463,6 +542,68 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+# A queued document is held in the job store as base64 in a SQLite row
+# until a worker picks it up, so it gets a tighter cap than the inline
+# path: the whole document sits in the job DB. 50 MB is the ceiling the
+# v0 contract test asserts.
+_ASYNC_JOB_MAX_BYTES = 50 * 1024 * 1024
+
+# Per-path upload caps, applied before the body is parsed. A path that
+# is not listed gets MAX_UPLOAD_BYTES. /jobs is tighter because the
+# whole document has to fit in a job-DB row — the gate has to refuse
+# the body before it is spooled, or the route's own cap is still
+# enforced after the disk was used.
+_UPLOAD_PATH_LIMITS = {"/jobs": _ASYNC_JOB_MAX_BYTES}
+
+
+class UploadSizeMiddleware(BaseHTTPMiddleware):
+    """Refuse an oversize multipart upload before the body is read.
+
+    FastAPI resolves the `File(...)` dependencies of a route *before*
+    the handler body runs, so a Content-Length check inside the
+    handler fires only after Starlette has parsed the whole multipart
+    body — and parsing spools it to a temp file on disk. A client
+    that advertises a gigabyte therefore gets the disk used and then
+    gets its 413. This middleware sees the request before that parse,
+    so the rejection happens while the body is still on the wire.
+
+    Only multipart is checked: that is the one shape Starlette writes
+    to disk while parsing it. The other request bodies are small JSON
+    documents.
+    """
+
+    async def dispatch(self, request, call_next):
+        content_type = request.headers.get("content-type", "")
+        if content_type.partition(";")[0].strip().lower() == "multipart/form-data":
+            # The cap that applies is the route's, not just the global
+            # one: a route with a tighter limit must be refused on
+            # that limit, before its body is spooled.
+            path = request.url.path.rstrip("/") or "/"
+            try:
+                check_content_length(
+                    request.headers.get("content-length"),
+                    limit=_UPLOAD_PATH_LIMITS.get(path),
+                )
+            except HTTPException as exc:
+                # An HTTPException raised here is not caught by
+                # FastAPI's exception handler — this middleware sits
+                # outside the router — so the rejection is rendered by
+                # hand, with the same {"detail": ...} body the handler
+                # would have produced.
+                from fastapi.responses import JSONResponse
+
+                return JSONResponse(
+                    status_code=exc.status_code,
+                    content={"detail": exc.detail},
+                    headers=exc.headers or {},
+                )
+        return await call_next(request)
+
+
+# Starlette runs the most recently added middleware first. UploadSize
+# is registered before APIKey so the bearer-token check runs first: an
+# unauthenticated client is turned away before its body is looked at.
+app.add_middleware(UploadSizeMiddleware)
 app.add_middleware(APIKeyMiddleware)
 
 
@@ -857,9 +998,11 @@ async def ingest(
     on every chunk as `chunking_strategy`, so a corpus with mixed
     strategies stays auditable.
     """
-    # Reject oversize uploads BEFORE any bytes are read into memory.
-    # check_content_length() inspects Content-Length; check_payload_size()
-    # re-verifies after the read in case the client lied about length.
+    # The oversize-upload gate is UploadSizeMiddleware: it refuses the
+    # request on the Content-Length header before the body is parsed.
+    # This second check re-reads the same header, and
+    # check_payload_size() re-verifies the byte count after the read in
+    # case the client lied about the length.
     check_content_length(request.headers.get("content-length"))
     if not files:
         raise HTTPException(422, "No files provided")
@@ -958,12 +1101,6 @@ async def ingest(
 # JobStore.claim_next() / release_stale_claims(), which did not exist.
 # Both are implemented now.
 
-# A queued document is held in the job store as base64 in a SQLite row
-# until a worker picks it up, so it gets a tighter cap than the inline
-# path: the whole document sits in the job DB. 50 MB is the ceiling the
-# v0 contract test asserts.
-_ASYNC_JOB_MAX_BYTES = 50 * 1024 * 1024
-
 
 @app.post("/jobs", status_code=202)
 async def enqueue_job(
@@ -987,7 +1124,13 @@ async def enqueue_job(
     HTTP connection open for that is how a client times out and then
     uploads the same file three times.
     """
-    check_content_length(request.headers.get("content-length"))
+    # Second line of defence: the upload middleware already refused an
+    # oversize /jobs body before it was parsed, on this route's own
+    # cap. This re-checks it for the case where the client under-declared
+    # its length.
+    check_content_length(
+        request.headers.get("content-length"), limit=_ASYNC_JOB_MAX_BYTES
+    )
     mode, config = _parse_chunking_overrides(chunking_mode, chunking_config)
 
     file_bytes = await file.read()
@@ -1073,7 +1216,14 @@ async def preview_chunks(
     # any exception into a 200 with an `error` body, and a rejected
     # request must not come back as a success.
     mode, config = _parse_chunking_overrides(chunking_mode, chunking_config)
+    admitted = False
     try:
+        # Reject excess requests before reading the upload into a bytes
+        # object or submitting closures to the executor's unbounded queue.
+        admitted = _try_admit_preview()
+        if not admitted:
+            raise HTTPException(503, "preview capacity is full; retry later")
+
         from trovell.smart_chunker import chunk_with_mode
 
         file_bytes = await file.read()
@@ -1083,17 +1233,49 @@ async def preview_chunks(
         check_mime(mime)
 
         # 1. Parse using the new universal parser
-        raw_elements = parser.parse(file_bytes, upload_name, mime)
-        # What the parser could not read. A preview of a scanned
-        # document comes back with no chunks; without this, "no chunks"
-        # and "nothing to read" look the same.
-        skipped = dict(getattr(parser, "last_parse_skipped", {}) or {})
+        # H1 — the parse is synchronous, and it used to run on the event
+        # loop: one preview froze the whole server (/health stopped
+        # answering, /search queued behind it) for the whole parse —
+        # 13 s for 300 pages of text, and up to VISION_TIMEOUT_SECONDS
+        # per image when a vision adapter is configured. Run it in a
+        # worker thread instead, like /ingest already does.
+        def _parse_and_skipped():
+            # H1 — the parse itself, off the event loop.
+            raw = parser.parse(file_bytes, upload_name, mime)
+            # H1 — read the skip state on the SAME thread that parsed.
+            # `parser.last_parse_skipped` reads the parser's thread-local
+            # parse state, so reading it back on the event loop would
+            # return the loop thread's state — always empty — and every
+            # preview would report "nothing was skipped".
+            # What the parser could not read. A preview of a scanned
+            # document comes back with no chunks; without this, "no chunks"
+            # and "nothing to read" look the same.
+            skipped = dict(getattr(parser, "last_parse_skipped", {}) or {})
+            # H1 — the OCR failure count is per-thread (see
+            # trovell/ocr_adapter.py), so it is read here, on the thread
+            # that ran the OCR. Read from the event loop it would be
+            # another request's count, or zero.
+            ocr_failures = int(getattr(parser, "last_parse_ocr_failures", 0) or 0)
+            return raw, skipped, ocr_failures
+
+        # H1 — the parse no longer blocks the event loop, and it runs on
+        # the preview pool rather than the shared default executor, so
+        # a batch of previews cannot take the workers /search and
+        # /ingest use.
+        raw_elements, skipped, ocr_failures = await _run_in_preview_pool(
+            _parse_and_skipped
+        )
 
         # 2. Smart Chunk — 2026-10-17: was `chunk_elements` (legacy direct
         # call). Now routes through the dispatcher so /preview matches
         # /jobs + /ingest + /retrieval_lab/prepare. mode='auto' resolves
         # to PRESETS['precise'] after the P0 dispatcher fix.
-        smart_chunks = chunk_with_mode(
+        # H1 — the chunker is the other half of this handler's blocking
+        # work (a 300-page document is thousands of chunks), so it runs
+        # in a thread too. It keeps no thread-local state, so unlike the
+        # parse it does not need to share a thread with anything else.
+        smart_chunks = await _run_in_preview_pool(
+            chunk_with_mode,
             raw_elements, doc_id="preview", file_name=upload_name,
             mode=mode, config=config,
         )
@@ -1144,6 +1326,11 @@ async def preview_chunks(
                 if skipped
                 else {}
             ),
+            # H1 — the pages OCR could not read. A preview is a dry run
+            # of the ingest, and the ingest reports this; a preview that
+            # did not would show a document with pages missing and no
+            # indication of why.
+            **({"ocr_failures": ocr_failures} if ocr_failures else {}),
         }
     except HTTPException:
         # A rejected request (size, MIME, chunking override) keeps its
@@ -1155,6 +1342,9 @@ async def preview_chunks(
         # to the caller so internal file paths / source lines don't leak.
         log_redacted_traceback(e, where="preview_chunks")
         raise HTTPException(422, f"could not parse or chunk the document: {redacted_traceback(e)}") from e
+    finally:
+        if admitted:
+            _release_preview_slot()
 
 @app.get("/visualize", response_class=HTMLResponse)
 def get_visualizer_ui():

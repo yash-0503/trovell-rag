@@ -373,6 +373,7 @@ class UniversalParser:
         state["calls"] = 0
         state["pending"] = []
         state["pending_bytes"] = 0
+        state["pending_bytes"] = 0
         state["skipped"] = {}
         # The OCR adapter counts the pages it could not read; the count
         # is read by the ingest so a document with unreadable pages is
