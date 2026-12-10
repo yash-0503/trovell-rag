@@ -347,17 +347,64 @@ def test_reingesting_the_same_document_does_not_duplicate_chunks(local_store):
     assert len(stored) <= 2
 
 
-def test_ocr_fallback_does_not_repeat_attempted_empty_ocr():
+def test_ocr_fallback_does_not_repeat_ocr_it_already_has():
+    """The fallback must not run OCR again when it already has usable
+    text — but an *empty* first attempt is not final.
+
+    The image the fallback holds is the downscaled one, not the
+    original OCR already read at queue time (H2), so a second attempt
+    on it is a different rendering rather than a repeat of the one
+    that came back empty.
+    """
     ocr = MagicMock()
     ocr.transcribe.return_value = ""
     parser = UniversalParser(ocr_adapter=ocr)
     element = _element("")
 
-    assert parser._ocr_fallback(element, b"image", "") is False
+    # Usable text already in hand: OCR is not run again.
+    assert parser._ocr_fallback(element, b"image", "Readable text " * 4) is True
     ocr.transcribe.assert_not_called()
 
-    assert parser._ocr_fallback(element, b"image", None) is False
+    # An empty first attempt: OCR runs on the image the fallback holds.
+    assert parser._ocr_fallback(element, b"image", "") is False
     ocr.transcribe.assert_called_once_with(b"image")
+
+    assert parser._ocr_fallback(element, b"image", None) is False
+    assert ocr.transcribe.call_count == 2
+
+
+def test_a_failed_vision_call_is_recovered_by_ocr_on_the_queued_image():
+    """H2 — the fallback recovers a page the vision model could not read.
+
+    Before, the fallback could never recover anything: a queued item
+    never carried usable OCR text (usable text turns the element into
+    a paragraph and skips the queue), so the fallback returned before
+    it looked at the image it held, and the page was dropped.
+    """
+    import io
+    import random
+
+    from PIL import Image
+
+    ocr = MagicMock()
+    # The first attempt (at queue time) finds nothing; the second one,
+    # on the downscaled image, does.
+    ocr.transcribe.side_effect = ["", "Recovered page text " * 4]
+    vision = MagicMock()
+    vision.describe_image.side_effect = RuntimeError("the model is down")
+    parser = UniversalParser(vision_adapter=vision, ocr_adapter=ocr)
+
+    raw = random.Random(0).randbytes(60 * 80 * 3)
+    img = Image.frombytes("RGB", (60, 80), raw)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    element = _element("[pending vision]")
+
+    parser._queue_vision_caption(element, buf.getvalue(), "image/png")
+    parser._resolve_pending_vision()
+
+    assert element.text.startswith("Recovered page text")
+    assert element.skipped_reason is None
 
 
 def test_common_vision_queue_uses_ocr_before_vision():
@@ -399,19 +446,27 @@ def test_common_vision_queue_never_retains_the_original():
 
 
 def test_vision_queue_flushes_before_exceeding_byte_budget(monkeypatch):
-    monkeypatch.setenv("MAX_VISION_QUEUE_BYTES", "12")
+    """The queue is flushed *before* it goes over the budget.
+
+    The budget is counted over the bytes the queue retains, which
+    since H2 is the downscaled image only — the full-resolution
+    original is never queued, so it is not counted either.
+    """
+    monkeypatch.setenv("MAX_VISION_QUEUE_BYTES", "6")
     parser = UniversalParser(vision_adapter=object())
     described = []
     parser._downscale_for_vision = lambda image: (image, "image/png")
     parser._describe_with_retry = lambda *args: described.append(args[0]) or "caption"
 
     parser._queue_vision_caption(_element(""), b"one!", "image/png")
-    assert parser._parse_state()["pending_bytes"] == 8
+    assert parser._parse_state()["pending_bytes"] == 4
 
+    # 4 + 4 would go over the 6-byte budget, so the first image is
+    # resolved before the second one is queued.
     parser._queue_vision_caption(_element(""), b"two!", "image/png")
     assert len(described) == 1
     assert len(parser._parse_state()["pending"]) == 1
-    assert parser._parse_state()["pending_bytes"] == 8
+    assert parser._parse_state()["pending_bytes"] == 4
 
     parser._resolve_pending_vision()
     assert len(described) == 2
@@ -419,7 +474,9 @@ def test_vision_queue_flushes_before_exceeding_byte_budget(monkeypatch):
 
 
 def test_vision_queue_resolves_single_image_at_byte_budget(monkeypatch):
-    monkeypatch.setenv("MAX_VISION_QUEUE_BYTES", "8")
+    """An image that reaches the budget on its own is resolved at once:
+    the queue never holds more than the budget."""
+    monkeypatch.setenv("MAX_VISION_QUEUE_BYTES", "4")
     parser = UniversalParser(vision_adapter=object())
     described = []
     parser._downscale_for_vision = lambda image: (image, "image/png")

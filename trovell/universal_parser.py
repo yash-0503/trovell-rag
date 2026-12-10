@@ -228,6 +228,22 @@ CAPTION_PROMPT = ("Describe this image in 2 short sentences only, no more. "
 CAPTIONABLE_IMAGE_MIMES = {"image/png", "image/jpeg", "image/jpg", "image/gif", "image/bmp",
                            "image/tiff", "image/webp"}
 
+# The vision queue's byte budget, shared by every parse in the process.
+#
+# The parser is a singleton and `/ingest` runs up to INGEST_CONCURRENCY
+# parses at once, so a budget counted per parse would be that many times
+# the cap — the queue would hold four times the memory the operator
+# asked to be allowed. These are module-level because the budget is a
+# property of the process, not of a parser instance.
+_vision_queue_bytes = 0
+_vision_queue_lock = threading.Lock()
+# A thread that finds no room waits on this, and is woken when another
+# parse gives its bytes back.
+_vision_queue_available = threading.Condition(_vision_queue_lock)
+# How long a thread waits for room before giving up and queueing anyway.
+# A bounded wait keeps a stuck parse from blocking the others for ever.
+VISION_QUEUE_WAIT_SECONDS = 30.0
+
 
 PAGE_LEVEL_SKIP_REASONS = frozenset({
     "no_vision_or_ocr_adapter",
@@ -370,11 +386,27 @@ class UniversalParser:
 
     def parse(self, file_bytes: bytes, filename: str, mime_type: str) -> list[ParsedElement]:
         state = self._parse_state()
+        # A previous parse on this thread may have left images queued —
+        # it raised before its queue was resolved. Give their bytes back
+        # to the shared budget before this parse starts counting.
+        self._release_vision_bytes(state["pending_bytes"])
         state["calls"] = 0
         state["pending"] = []
         state["pending_bytes"] = 0
-        state["pending_bytes"] = 0
         state["skipped"] = {}
+        try:
+            return self._parse(file_bytes, filename, mime_type)
+        finally:
+            # Whatever happened, this parse's queued images are not
+            # held any more. A parse that raised used to leave its
+            # images counted against the process-wide budget for ever,
+            # and every other parse then waited for room that would
+            # never come.
+            self._release_vision_bytes(state["pending_bytes"])
+            state["pending"] = []
+            state["pending_bytes"] = 0
+
+    def _parse(self, file_bytes: bytes, filename: str, mime_type: str) -> list[ParsedElement]:
         # The OCR adapter counts the pages it could not read; the count
         # is read by the ingest so a document with unreadable pages is
         # not reported as a clean success.
@@ -500,6 +532,53 @@ class UniversalParser:
             self._local.state = state
         return state
 
+    def _reserve_vision_bytes(self, n: int) -> int:
+        """Count `n` bytes against the process-wide vision queue budget.
+
+        Returns the process-wide total after the reservation.
+        """
+        global _vision_queue_bytes
+        with _vision_queue_lock:
+            _vision_queue_bytes += n
+            return _vision_queue_bytes
+
+    def _release_vision_bytes(self, n: int) -> None:
+        """Give `n` bytes back to the process-wide vision queue budget."""
+        global _vision_queue_bytes
+        if not n:
+            return
+        with _vision_queue_lock:
+            _vision_queue_bytes = max(0, _vision_queue_bytes - n)
+            # Wake a thread that is waiting for room.
+            _vision_queue_available.notify_all()
+
+    @staticmethod
+    def _vision_queue_total() -> int:
+        """The bytes the whole process is holding for vision calls."""
+        with _vision_queue_lock:
+            return _vision_queue_bytes
+
+    def _wait_for_vision_room(self, needed: int, cap: int) -> None:
+        """Wait until the process-wide budget has room for `needed` bytes.
+
+        A thread only waits when it holds nothing itself, so the thread
+        that is holding the budget is always the one that can give it
+        back — there is no way for every thread to be waiting for a
+        thread that is itself waiting. The wait is bounded, so a stuck
+        parse cannot hold the others for ever.
+        """
+        deadline = time.monotonic() + VISION_QUEUE_WAIT_SECONDS
+        with _vision_queue_available:
+            while _vision_queue_bytes + needed > cap:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    log.warning(
+                        "vision queue still over budget after %.0fs; "
+                        "queueing anyway",
+                        VISION_QUEUE_WAIT_SECONDS,
+                    )
+                    return
+                _vision_queue_available.wait(remaining)
     def _drop_skipped(self, elements):
         """The elements worth keeping, and a count of why the rest were not.
 
@@ -1541,11 +1620,19 @@ class UniversalParser:
 
     # -- vision: queue during parsing, resolve concurrently at the end ---
 
-    def _downscale_for_vision(self, image_bytes: bytes) -> tuple[bytes, str]:
+    def _downscale_for_vision(self, image_bytes: bytes) -> Optional[tuple[bytes, str]]:
         """Caps the longest edge and re-encodes as JPEG before sending to a
         vision model. Uses Pillow — a small image library, not an ML
         framework — so this stays consistent with the project's no-torch
-        default. Falls back to the original bytes if decoding fails."""
+        default.
+
+        Returns None when the bytes cannot be decoded. It used to return
+        the original bytes in that case, and the queue then held a
+        full-resolution copy of an image nobody could have looked at —
+        the exact cost H2 removed. A vision model decodes images with
+        the same kind of library, so an image Pillow cannot read is an
+        image the model cannot read either: there is nothing to send.
+        """
         from PIL import Image  # deferred; see the module header.
 
         try:
@@ -1559,7 +1646,7 @@ class UniversalParser:
             img.save(out, format="JPEG", quality=VISION_JPEG_QUALITY)
             return out.getvalue(), "image/jpeg"
         except Exception:
-            return image_bytes, "image/png"
+            return None
 
     def _queue_vision_caption(self, element: ParsedElement, image_bytes: bytes, mimetype: str,
                               context: Optional[str] = None, truncate_summary: bool = True,
@@ -1582,7 +1669,19 @@ class UniversalParser:
             element.skipped_reason = "no_vision_adapter"
             return
 
-        downscaled_bytes, downscaled_mime = self._downscale_for_vision(image_bytes)
+        downscaled = self._downscale_for_vision(image_bytes)
+        if downscaled is None:
+            # The bytes could not be decoded, so they could not be
+            # downscaled either — and the only thing that could be
+            # queued is the full-resolution original, which is what
+            # H2 removed. Nothing can read this image: OCR has already
+            # had its turn at it, and a vision model decodes images the
+            # same way Pillow does. It is reported as skipped rather
+            # than dropped silently.
+            element.text = ""
+            element.skipped_reason = "image_not_decodable"
+            return
+        downscaled_bytes, downscaled_mime = downscaled
         digest = hashlib.sha256(downscaled_bytes).hexdigest()
 
         cache = self._vision_cache
@@ -1616,6 +1715,32 @@ class UniversalParser:
         # OCR on a 1280px image is no worse than OCR on a full-page
         # render, and the queue's memory drops by the size ratio
         # between them.
+        #
+        # The budget is counted over the bytes the queue *retains*, so
+        # it is the downscaled size that is measured — the same shape
+        # the queue holds.
+        queued_bytes = len(downscaled_bytes)
+        queue_cap = env_int("MAX_VISION_QUEUE_BYTES")
+        # The budget is the *process* one: the parser is a singleton and
+        # several parses run at once, so a per-parse budget would let
+        # the process hold that many times the cap.
+        if queue_cap > 0:
+            own = state["pending_bytes"]
+            total = self._vision_queue_total()
+            if total + queued_bytes > queue_cap:
+                # This parse's own queue is flushed first — the pending
+                # calls are resolved, they still run concurrently, they
+                # just start earlier. That gives its bytes back.
+                if own:
+                    self._resolve_pending_vision()
+                    total = self._vision_queue_total()
+                # Only wait when *another* parse is holding the budget.
+                # An image bigger than the whole budget can never fit,
+                # and there is nobody to wait for: it is queued, and the
+                # cap is exceeded by that one image.
+                others = total - state["pending_bytes"]
+                if others > 0 and others + queued_bytes > queue_cap:
+                    self._wait_for_vision_room(queued_bytes, queue_cap)
         state["pending"].append(
             (element, downscaled_bytes, downscaled_mime, context, digest,
              truncate_summary, max_tokens, ocr_text)
@@ -1626,9 +1751,9 @@ class UniversalParser:
         # resolved now — the vision calls still run concurrently, they
         # just start earlier — so nothing is dropped and nothing is
         # kept alive that does not have to be.
-        state["pending_bytes"] += len(downscaled_bytes)
-        queue_cap = env_int("MAX_VISION_QUEUE_BYTES")
-        if queue_cap > 0 and state["pending_bytes"] >= queue_cap:
+        state["pending_bytes"] += queued_bytes
+        total = self._reserve_vision_bytes(queued_bytes)
+        if queue_cap > 0 and total >= queue_cap:
             self._resolve_pending_vision()
 
     def _resolve_pending_vision(self) -> None:
@@ -1670,8 +1795,13 @@ class UniversalParser:
                 element.text = caption
                 self._vision_cache[digest] = caption
 
-        self._parse_state()["pending"] = []
-        self._parse_state()["pending_bytes"] = 0
+        state = self._parse_state()
+        freed = state["pending_bytes"]
+        state["pending"] = []
+        state["pending_bytes"] = 0
+        # The bytes go back to the process-wide budget, so another
+        # parse waiting for room can take it.
+        self._release_vision_bytes(freed)
 
     def _ocr_fallback(self, element: ParsedElement,
                       image_bytes: Optional[bytes], ocr_text: Optional[str] = None) -> bool:
@@ -1681,7 +1811,7 @@ class UniversalParser:
         OCR reads it exactly and costs a fraction of a vision call, so
         a failed caption becomes a recovered page rather than a lost
         one. `ocr_text` is what OCR already read from this image, if
-        anything, so the fallback does not run OCR twice.
+        anything.
 
         H2 — `image_bytes` is the *downscaled* image: the same bytes the
         vision call was made with. The full-resolution original is not
@@ -1690,11 +1820,25 @@ class UniversalParser:
         OCR reads a 1280px image at least as well as it reads a
         full-page render.
 
+        The image the fallback holds is therefore *not* the image OCR
+        already read at queue time, so an empty result from that first
+        attempt is not final: OCR runs once more, on the downscaled
+        bytes. What it must not do is run OCR again when it already
+        has usable text.
+
         Returns whether the content was recovered.
         """
         if not image_bytes or not self.ocr:
             return False
-        if ocr_text is None:
+        if not self._ocr_text_is_usable(ocr_text):
+            # No usable text from the attempt at queue time — run OCR on
+            # the image that is still held. Since H2 that image is the
+            # *downscaled* one, not the original OCR already read, so
+            # this is a second attempt on a different rendering rather
+            # than a repeat of the one that failed. Before H2 the
+            # fallback held the original and re-reading it could only
+            # produce the same empty answer, which is why the empty
+            # attempt used to be final.
             try:
                 ocr_text = self.ocr.transcribe(image_bytes)
             except Exception as exc:

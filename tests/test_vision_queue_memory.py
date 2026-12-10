@@ -24,7 +24,11 @@ from __future__ import annotations
 
 import io
 import random
+import threading
+import time
 from unittest.mock import MagicMock
+
+import pytest
 
 from trovell.universal_parser import ParsedElement, UniversalParser
 
@@ -50,6 +54,19 @@ def _element() -> ParsedElement:
     return ParsedElement(type="image_caption", text="[pending vision]", page=1)
 
 
+@pytest.fixture(autouse=True)
+def _reset_the_shared_budget(monkeypatch):
+    """The vision queue's byte budget is a process-level counter.
+
+    A test that queues images without resolving them would leave their
+    bytes counted against every later test in the session. Start each
+    test from a known state.
+    """
+    import trovell.universal_parser as up
+
+    monkeypatch.setattr(up, "_vision_queue_bytes", 0, raising=False)
+
+
 def _parser(**kwargs):
     vision = MagicMock()
     vision.describe_image.return_value = "A caption of the image."
@@ -67,6 +84,31 @@ def test_the_queue_does_not_retain_the_full_resolution_original():
     assert len(queued) == 1
     assert queued[0][1] is not page, "the full-resolution original is still queued"
     assert len(queued[0][1]) < len(page), "the queued image is not smaller than the original"
+
+
+def test_an_undecodable_image_is_not_queued_at_all():
+    """H2 — the queue must not fall back to the original.
+
+    `_downscale_for_vision` used to return the input unchanged when
+    Pillow could not decode it, so an image the parser cannot read was
+    queued at full resolution — the exact cost H2 removed. Nothing can
+    read such an image (OCR has already had its turn, and a vision
+    model decodes images the same way), so it is reported as skipped
+    rather than queued.
+    """
+    parser, vision = _parser()
+    undecodable = b"\x89PNG\r\n\x1a\n" + b"not an image" * 500
+    element = _element()
+
+    parser._queue_vision_caption(element, undecodable, "image/png")
+
+    assert parser._parse_state()["pending"] == [], (
+        "an undecodable image was queued — the full-resolution bytes are back"
+    )
+    assert element.text == ""
+    assert element.skipped_reason == "image_not_decodable"
+    # And nothing was sent to the model either.
+    assert vision.describe_image.call_count == 0
 
 
 def test_a_document_of_scanned_pages_does_not_retain_the_page_renders():
@@ -120,6 +162,78 @@ def test_the_queue_cap_can_be_turned_off(monkeypatch):
 
     assert len(parser._parse_state()["pending"]) == 5
     assert vision.describe_image.call_count == 0
+
+
+def test_the_byte_budget_is_the_process_one_not_the_parse_one(monkeypatch):
+    """H2 — the cap is the whole process's, not one parse's.
+
+    The parser is a singleton and `/ingest` runs up to
+    INGEST_CONCURRENCY parses at once. A budget counted per parse would
+    let four concurrent parses hold four times the cap — the memory the
+    operator asked to be allowed, times the concurrency.
+
+    The property asserted is the sum of what every parse holds at
+    once: it must stay within the cap. With a per-parse budget that
+    sum is up to four times the cap.
+    """
+    import trovell.universal_parser as up
+
+    cap = 2 * 1024 * 1024
+    monkeypatch.setenv("MAX_VISION_QUEUE_BYTES", str(cap))
+    monkeypatch.setattr(up, "_vision_queue_bytes", 0, raising=False)
+    # A short wait, so the test does not sit through the production
+    # timeout when the budget is contended.
+    monkeypatch.setattr(up, "VISION_QUEUE_WAIT_SECONDS", 2.0, raising=False)
+
+    image = _page_png(seed=1)
+    states = []
+    lock = threading.Lock()
+
+    def worker(idx):
+        # A vision adapter that takes a moment, so the queues actually
+        # build up instead of resolving the instant they are added.
+        vision = MagicMock()
+        vision.describe_image.side_effect = lambda *a, **k: (
+            time.sleep(0.02) or "caption"
+        )
+        p = UniversalParser(vision_adapter=vision)
+        with lock:
+            states.append(p._parse_state())
+        for _ in range(12):
+            p._queue_vision_caption(_element(), image, "image/png")
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(4)]
+    for t in threads:
+        t.start()
+
+    peak = {"sum": 0, "queued": 0}
+    stop = threading.Event()
+
+    def monitor():
+        while not stop.is_set():
+            with lock:
+                total = sum(s["pending_bytes"] for s in states)
+            peak["sum"] = max(peak["sum"], total)
+            time.sleep(0.002)
+
+    mon = threading.Thread(target=monitor)
+    mon.start()
+    for t in threads:
+        t.join()
+    stop.set()
+    mon.join()
+
+    # The fixture must actually contend for the budget, or it does not
+    # reach the code path this test is about.
+    assert peak["sum"] > cap // 2, (
+        f"the fixture only reached {peak['sum']} bytes of the {cap}-byte "
+        f"budget — it does not exercise the contended path"
+    )
+    # And the process must never hold more than the budget (plus the
+    # one image being added when it trips the cap).
+    assert peak["sum"] <= cap + len(image), (
+        f"the process held {peak['sum']} bytes against a {cap}-byte budget"
+    )
 
 
 def test_the_vision_call_still_receives_the_downscaled_image():

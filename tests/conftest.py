@@ -157,6 +157,21 @@ def _no_op_register_vector():
         yield
 
 
+# The vision queue's byte budget is a process-level counter (H2): the
+# parser is a singleton and several parses run at once, so the cap
+# applies to the whole process. A test that queues images without
+# resolving them would leave their bytes counted against every later
+# test in the session — and a later test that queues an image would
+# then wait for room that never comes. Reset it before each test.
+@pytest.fixture(autouse=True)
+def _reset_the_vision_queue_budget():
+    import trovell.universal_parser as up
+
+    up._vision_queue_bytes = 0
+    yield
+    up._vision_queue_bytes = 0
+
+
 # Autouse across the whole suite: the reranker is a process-wide
 # singleton (one cross-encoder per process, not one per request — see
 # `trovell.rerank_adapter.get_cached_reranker`). That makes the cache
