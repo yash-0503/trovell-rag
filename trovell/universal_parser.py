@@ -532,13 +532,28 @@ class UniversalParser:
             self._local.state = state
         return state
 
-    def _reserve_vision_bytes(self, n: int) -> int:
-        """Count `n` bytes against the process-wide vision queue budget.
+    def _reserve_vision_bytes(self, n: int, cap: int = 0,
+                              pending_bytes: int = 0) -> Optional[int]:
+        """Atomically wait for and reserve `n` bytes against the process budget.
 
-        Returns the process-wide total after the reservation.
+        Returns the process-wide total after the reservation, or None when
+        this parse must flush its own pending items before it can wait.
         """
         global _vision_queue_bytes
-        with _vision_queue_lock:
+        deadline = time.monotonic() + VISION_QUEUE_WAIT_SECONDS
+        with _vision_queue_available:
+            while cap > 0 and n <= cap and _vision_queue_bytes + n > cap:
+                if pending_bytes:
+                    return None
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    log.warning(
+                        "vision queue still over budget after %.0fs; "
+                        "queueing anyway",
+                        VISION_QUEUE_WAIT_SECONDS,
+                    )
+                    break
+                _vision_queue_available.wait(remaining)
             _vision_queue_bytes += n
             return _vision_queue_bytes
 
@@ -552,33 +567,6 @@ class UniversalParser:
             # Wake a thread that is waiting for room.
             _vision_queue_available.notify_all()
 
-    @staticmethod
-    def _vision_queue_total() -> int:
-        """The bytes the whole process is holding for vision calls."""
-        with _vision_queue_lock:
-            return _vision_queue_bytes
-
-    def _wait_for_vision_room(self, needed: int, cap: int) -> None:
-        """Wait until the process-wide budget has room for `needed` bytes.
-
-        A thread only waits when it holds nothing itself, so the thread
-        that is holding the budget is always the one that can give it
-        back — there is no way for every thread to be waiting for a
-        thread that is itself waiting. The wait is bounded, so a stuck
-        parse cannot hold the others for ever.
-        """
-        deadline = time.monotonic() + VISION_QUEUE_WAIT_SECONDS
-        with _vision_queue_available:
-            while _vision_queue_bytes + needed > cap:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    log.warning(
-                        "vision queue still over budget after %.0fs; "
-                        "queueing anyway",
-                        VISION_QUEUE_WAIT_SECONDS,
-                    )
-                    return
-                _vision_queue_available.wait(remaining)
     def _drop_skipped(self, elements):
         """The elements worth keeping, and a count of why the rest were not.
 
@@ -1721,26 +1709,16 @@ class UniversalParser:
         # the queue holds.
         queued_bytes = len(downscaled_bytes)
         queue_cap = env_int("MAX_VISION_QUEUE_BYTES")
-        # The budget is the *process* one: the parser is a singleton and
-        # several parses run at once, so a per-parse budget would let
-        # the process hold that many times the cap.
-        if queue_cap > 0:
-            own = state["pending_bytes"]
-            total = self._vision_queue_total()
-            if total + queued_bytes > queue_cap:
-                # This parse's own queue is flushed first — the pending
-                # calls are resolved, they still run concurrently, they
-                # just start earlier. That gives its bytes back.
-                if own:
-                    self._resolve_pending_vision()
-                    total = self._vision_queue_total()
-                # Only wait when *another* parse is holding the budget.
-                # An image bigger than the whole budget can never fit,
-                # and there is nobody to wait for: it is queued, and the
-                # cap is exceeded by that one image.
-                others = total - state["pending_bytes"]
-                if others > 0 and others + queued_bytes > queue_cap:
-                    self._wait_for_vision_room(queued_bytes, queue_cap)
+        # Admission is atomic with the process-wide capacity check. If
+        # this parse already holds bytes, flush them before waiting so it
+        # cannot block another parse while holding the capacity it needs.
+        while True:
+            total = self._reserve_vision_bytes(
+                queued_bytes, queue_cap, state["pending_bytes"],
+            )
+            if total is not None:
+                break
+            self._resolve_pending_vision()
         state["pending"].append(
             (element, downscaled_bytes, downscaled_mime, context, digest,
              truncate_summary, max_tokens, ocr_text)
@@ -1752,7 +1730,6 @@ class UniversalParser:
         # just start earlier — so nothing is dropped and nothing is
         # kept alive that does not have to be.
         state["pending_bytes"] += queued_bytes
-        total = self._reserve_vision_bytes(queued_bytes)
         if queue_cap > 0 and total >= queue_cap:
             self._resolve_pending_vision()
 

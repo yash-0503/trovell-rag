@@ -236,6 +236,59 @@ def test_the_byte_budget_is_the_process_one_not_the_parse_one(monkeypatch):
     )
 
 
+def test_vision_byte_reservations_wait_atomically_for_capacity(monkeypatch):
+    import trovell.universal_parser as up
+
+    monkeypatch.setattr(up, "_vision_queue_bytes", 0, raising=False)
+    monkeypatch.setattr(up, "VISION_QUEUE_WAIT_SECONDS", 2.0, raising=False)
+    first = UniversalParser(vision_adapter=object())
+    second = UniversalParser(vision_adapter=object())
+    first_reserved = threading.Event()
+    release_first = threading.Event()
+    second_started = threading.Event()
+    waiting_for_capacity = threading.Event()
+    second_reserved = threading.Event()
+    totals = []
+    original_wait = up._vision_queue_available.wait
+
+    def signal_wait(timeout=None):
+        waiting_for_capacity.set()
+        return original_wait(timeout)
+
+    monkeypatch.setattr(up._vision_queue_available, "wait", signal_wait)
+
+    def reserve_first():
+        totals.append(first._reserve_vision_bytes(6, cap=10))
+        first_reserved.set()
+        release_first.wait(2)
+        first._release_vision_bytes(6)
+
+    def reserve_second():
+        first_reserved.wait(2)
+        second_started.set()
+        totals.append(second._reserve_vision_bytes(6, cap=10))
+        second_reserved.set()
+        second._release_vision_bytes(6)
+
+    first_thread = threading.Thread(target=reserve_first)
+    second_thread = threading.Thread(target=reserve_second)
+    first_thread.start()
+    assert first_reserved.wait(1)
+    second_thread.start()
+    assert second_started.wait(1)
+    assert waiting_for_capacity.wait(1)
+    assert not second_reserved.wait(0.05)
+
+    release_first.set()
+    first_thread.join(1)
+    second_thread.join(1)
+
+    assert not first_thread.is_alive()
+    assert not second_thread.is_alive()
+    assert second_reserved.is_set()
+    assert totals == [6, 6]
+
+
 def test_the_vision_call_still_receives_the_downscaled_image():
     """H2 — the bytes sent to the model are unchanged by the fix."""
     parser, vision = _parser()
