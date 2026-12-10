@@ -315,10 +315,12 @@ def test_the_ocr_fallback_reads_the_queued_image():
 
     parser._queue_vision_caption(element, page, "image/png")
     queued = parser._parse_state()["pending"][0]
+    parser._ocr_fallback = MagicMock(return_value=False)
 
     parser._resolve_pending_vision()
 
-    # The fallback was handed the downscaled image, not the original.
+    parser._ocr_fallback.assert_called_once()
+    assert parser._ocr_fallback.call_args.args[1] is queued[1]
     assert queued[1] is not page
     assert element.skipped_reason == "vision_call_failed"
 
