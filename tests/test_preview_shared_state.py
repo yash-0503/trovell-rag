@@ -170,7 +170,7 @@ def app_with_mocks(monkeypatch):
 
     monkeypatch.setattr("trovell.main.parser", parser)
     monkeypatch.setattr("trovell.main.embedder", embedder)
-    monkeypatch.setattr("trovell.main.db", db)
+    monkeypatch.setattr("trovell.main._db", db)
     monkeypatch.setattr("trovell.main.job_store", Store(db_path=":memory:"))
     return app, parser, embedder, db
 
