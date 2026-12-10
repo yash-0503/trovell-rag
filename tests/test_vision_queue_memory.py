@@ -321,3 +321,24 @@ def test_the_ocr_fallback_reads_the_queued_image():
     # The fallback was handed the downscaled image, not the original.
     assert queued[1] is not page
     assert element.skipped_reason == "vision_call_failed"
+
+
+def test_an_ocr_fallback_failure_is_not_counted_as_another_page():
+    from trovell.ocr_adapter import OcrFailureCounter
+
+    class FailingOCR(OcrFailureCounter):
+        def transcribe(self, _image_bytes, lang=None):
+            self._record_failure("the engine failed")
+            return ""
+
+    ocr = FailingOCR()
+    vision = MagicMock()
+    vision.describe_image.side_effect = RuntimeError("the model is down")
+    parser = UniversalParser(vision_adapter=vision, ocr_adapter=ocr)
+
+    parser._queue_vision_caption(_element(), _page_png(), "image/png")
+    assert parser.last_parse_ocr_failures == 1
+
+    parser._resolve_pending_vision()
+
+    assert parser.last_parse_ocr_failures == 1

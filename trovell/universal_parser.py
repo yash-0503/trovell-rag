@@ -1817,7 +1817,10 @@ class UniversalParser:
             # produce the same empty answer, which is why the empty
             # attempt used to be final.
             try:
-                ocr_text = self.ocr.transcribe(image_bytes)
+                if getattr(type(self.ocr), "transcribe_for_fallback", None):
+                    ocr_text = self.ocr.transcribe_for_fallback(image_bytes)
+                else:
+                    ocr_text = self.ocr.transcribe(image_bytes)
             except Exception as exc:
                 log.warning("OCR fallback failed (%s: %s)", type(exc).__name__, exc)
                 return False

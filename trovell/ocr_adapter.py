@@ -83,8 +83,19 @@ class OcrFailureCounter:
         return getattr(self._local, "last_error", "")
 
     def _record_failure(self, reason: str) -> None:
+        if getattr(self._local, "suppress_failures", False):
+            return
         self._local.failures = self.failures + 1
         self._local.last_error = reason
+
+    def transcribe_for_fallback(self, image_bytes: bytes) -> str:
+        """Retry OCR without counting the same page as a second failure."""
+        was_suppressed = getattr(self._local, "suppress_failures", False)
+        self._local.suppress_failures = True
+        try:
+            return self.transcribe(image_bytes)
+        finally:
+            self._local.suppress_failures = was_suppressed
 
     def reset_failures(self) -> None:
         """Start counting again — called at the start of each document,
