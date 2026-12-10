@@ -148,6 +148,62 @@ def test_a_font_size_histogram_is_available_without_a_second_pass():
     document.close()
 
 
+def test_the_font_size_sample_does_not_hold_the_pages_it_read():
+    """H2 — the sample must not cost the document's whole page budget.
+
+    A document is streamed so that it costs one page at a time. The
+    font-size sample used to *keep* every page it read — all of them,
+    for a document up to FONT_SAMPLE_MAX_PAGES pages — so the peak
+    cost of a parse was the sample's pages, held all at once, which is
+    the thing streaming is there to avoid.
+
+    The pages are read and dropped: the sample reads each page once
+    and holds nothing afterwards.
+    """
+    backend = get_backend()
+    document = backend.open(_make_pdf(12))
+    built: list[int] = []
+
+    original = document._page_at
+
+    def counting_page_at(index):
+        built.append(index)
+        return original(index)
+
+    document._page_at = counting_page_at
+
+    counter = document.font_sizes(range(12))
+
+    assert counter, "the sampled pages must yield a font-size histogram"
+    # The pages were read...
+    assert len(built) == 12
+    # ...and the document holds no page cache at all: there is nowhere
+    # for them to be kept.
+    assert not hasattr(document, "_cached"), (
+        "the document still has a page cache — the sample's pages have "
+        "somewhere to be held"
+    )
+    document.close()
+
+
+def test_the_font_size_sample_does_not_change_the_parse():
+    """H2 — the sample reads the pages; the parse still reads them.
+
+    The pages the sample reads are built again by the parse rather
+    than kept, so the memory is bounded. What comes out must not
+    change.
+    """
+    parser = UniversalParser()
+
+    elements = parser.parse(_make_pdf(12), "doc.pdf", "application/pdf")
+
+    assert elements
+    assert all(e.text.strip() for e in elements), (
+        "the parse produced an empty element — the sample and the parse "
+        "no longer agree"
+    )
+
+
 def test_the_document_releases_its_resources():
     backend = get_backend()
     document = backend.open(_make_pdf(4))

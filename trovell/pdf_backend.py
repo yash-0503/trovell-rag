@@ -365,8 +365,6 @@ class PdfDocument:
     page_source: Optional[Callable[[int], PdfPage]] = None
     # Releases the library resources the document holds open.
     closer: Optional[Callable[[], None]] = None
-    # Pages already built, by index. Populated by `font_sizes()`.
-    _cached: dict[int, PdfPage] = field(default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
         if not self.page_count:
@@ -384,14 +382,10 @@ class PdfDocument:
         A streamed document builds each page as it is reached and frees
         the library's per-page cache as soon as the page has been
         consumed, so the peak cost is one page rather than the whole
-        document. A page that `font_sizes()` already built is reused
-        rather than rebuilt.
+        document.
         """
         for index in range(self.page_count):
-            page = self._cached.pop(index, None)
-            if page is None:
-                page = self._page_at(index)
-            yield page
+            yield self._page_at(index)
 
     def font_sizes(self, page_indices: Sequence[int]) -> Counter:
         """The font sizes used on the given pages, weighted by characters.
@@ -401,15 +395,20 @@ class PdfDocument:
         matches the text it classifies. Only the pages asked for are
         read, so the caller can sample a few pages of a long document
         instead of walking all of them.
+
+        The pages read here are *not* kept. A document is streamed so
+        that it costs one page at a time, and this pass used to hold
+        every page it sampled — all of them, for a document up to
+        FONT_SAMPLE_MAX_PAGES pages — which is the whole document's
+        worth of pages at once, the thing streaming is there to avoid.
+        The pages are built again by `iter_pages()`; that is the cost
+        of bounding the memory.
         """
         counter: Counter = Counter()
         for index in page_indices:
             if not 0 <= index < self.page_count:
                 continue
-            page = self._cached.get(index)
-            if page is None:
-                page = self._page_at(index)
-                self._cached[index] = page
+            page = self._page_at(index)
             for block in page.blocks:
                 for line in block.lines:
                     for span in line.spans:

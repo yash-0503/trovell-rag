@@ -260,6 +260,13 @@ CONFIG_SCHEMA: List[Dict[str, Any]] = [
         "secret": False,
     },
     {
+        "key": "MAX_VISION_QUEUE_BYTES",
+        "type": "int",
+        "prompt": "Max bytes held for pending vision calls (default 64 MB)",
+        "help": "The process-wide budget for images waiting to be captioned",
+        "secret": False,
+    },
+    {
         "key": "API_KEY",
         "type": "str",
         "prompt": "API key for bearer auth (blank = no auth, dev only)",
