@@ -426,7 +426,7 @@ first, or point `.env.docker` at whatever endpoint you use.
 | `local` | `fastembed` — the in-process ONNX embedder, no server, no key |
 | `fast-pdf` | `pymupdf` — the faster PDF backend (AGPL-3.0) |
 | `vision` | no packages; the adapter talks to Ollama over httpx |
-| `dev` | `pytest`, `pytest-asyncio`, `ruff`, `mypy`, `pymupdf` |
+| `dev` | `pytest`, `pytest-asyncio`, `ruff`, `mypy`, `pypdf` |
 
 The `local` extra downloads its model on first use (about 130 MB, cached
 afterwards) — models are tens of megabytes and belong on the machine,
