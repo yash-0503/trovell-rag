@@ -132,6 +132,10 @@ DEFAULTS: Dict[str, str] = {
     "VISION_TIMEOUT_SECONDS": "180",
     "VISION_MAX_RETRIES": "2",
     "VISION_RETRY_BASE_DELAY": "1.0",
+    # Maximum number of entries in the vision caption cache. Beyond this,
+    # the least-recently-used entries are evicted so the cache cannot grow
+    # without limit. Set to 0 for no cap.
+    "MAX_VISION_CACHE_SIZE": "100",
     # H2 — the cap on the image bytes the parser holds for vision calls
     # that have not run yet. The queue keeps one downscaled JPEG per
     # image (1280px longest edge); past this many bytes the pending
