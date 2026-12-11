@@ -2076,6 +2076,7 @@ class UniversalParser:
 
     def _parse_xlsx(self, file_bytes: bytes) -> list[ParsedElement]:
         import openpyxl
+        from openpyxl.utils import column_index_from_string
 
         wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
         elements: list[ParsedElement] = []
@@ -2087,14 +2088,35 @@ class UniversalParser:
                 continue
             elements.append(ParsedElement(type="heading", text=ws.title, page=1, heading_level=1))
 
-            # Compute the set of hidden column letters and hidden row
+            # Compute the set of hidden column indices and hidden row
             # indices so we can drop them from the emitted table — their
             # values are typically scaffolding or user-hidden content
             # that shouldn't reach retrieval.
-            hidden_cols = {
-                col for col, dim in ws.column_dimensions.items()
-                if getattr(dim, "hidden", False)
-            }
+            #
+            # Precomputing indices once per sheet avoids converting
+            # each column index to a letter (and re-importing the
+            # converter) once per cell in the loop below: a 50,000x20
+            # sheet previously made 1,000,000 such calls. Grouped
+            # columns carry a min/max range on their dimension; fall
+            # back to converting the column letter when no range is
+            # present.
+            hidden_col_indices: set[int] = set()
+            for col, dim in ws.column_dimensions.items():
+                if not getattr(dim, "hidden", False):
+                    continue
+                min_col = getattr(dim, "min", None)
+                max_col = getattr(dim, "max", None)
+                if (
+                    isinstance(min_col, int)
+                    and isinstance(max_col, int)
+                    and min_col <= max_col
+                ):
+                    hidden_col_indices.update(range(min_col, max_col + 1))
+                else:
+                    try:
+                        hidden_col_indices.add(column_index_from_string(str(col)))
+                    except ValueError:
+                        continue
             hidden_rows = {
                 r for r, dim in ws.row_dimensions.items()
                 if getattr(dim, "hidden", False)
@@ -2131,9 +2153,8 @@ class UniversalParser:
                     continue
                 cell_strs = []
                 for col_idx, cell in enumerate(row, start=1):
-                    # Skip cells whose column letter is hidden.
-                    from openpyxl.utils import get_column_letter
-                    if get_column_letter(col_idx) in hidden_cols:
+                    # Skip cells in hidden columns (precomputed above).
+                    if col_idx in hidden_col_indices:
                         continue
                     if (row_idx, col_idx) in merged_covered:
                         cell_strs.append("")
