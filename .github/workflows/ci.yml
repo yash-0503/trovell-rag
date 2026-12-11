@@ -56,7 +56,11 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install the package
-        run: pip install -e ".[dev,ocr]"
+        # `ocr` and `fast-pdf` are the optional extras. CI installs them
+        # so the code behind them is exercised here; a developer running
+        # the suite locally does not need them, and the tests that need
+        # them skip themselves when they are absent.
+        run: pip install -e ".[dev,ocr,fast-pdf]"
       - name: Run the unit suite
         run: pytest tests/ -q
 

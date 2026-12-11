@@ -28,6 +28,11 @@ error: no virtualenv found (looked for $VENV/bin/python and .venv/bin/python).
 Create one with Python 3.10 or newer — the package requires >=3.10:
 
     /opt/homebrew/bin/python3.12 -m venv venv
+
+The script installs the project's dependencies into it — this is only
+the bootstrap:
+
+    /opt/homebrew/bin/python3.12 -m venv venv
     venv/bin/pip install -e ".[dev]"
 EOF
         exit 1
@@ -52,6 +57,34 @@ Create a 3.10+ environment:
 EOF
     exit 1
 fi
+
+# ---------------------------------------------------------------------------
+# 0. The project's own dependencies
+# ---------------------------------------------------------------------------
+# A venv that has only the dev *tools* in it — ruff, mypy, pytest, but
+# not fastapi — collects every test file into an ImportError, and the
+# run reports twenty-two collection errors that have nothing to do with
+# the code under test. This job installs what the suite imports, so a
+# freshly-created venv works the way the error message above says it
+# should.
+#
+# The optional extras (`ocr`, `fast-pdf`) are not installed here. The
+# package builds without them and the tests that need them skip
+# themselves when they are absent; CI installs them, and that is where
+# they are exercised.
+echo "----------------------------------------------"
+echo "▶ Install the project's dependencies"
+echo "----------------------------------------------"
+if ! "$PY" -c 'import fastapi, pytest, ruff, mypy, pypdf' 2>/dev/null; then
+    "$PY" -m pip install --quiet -e ".[dev]" || {
+        echo "could not install the project's dependencies" >&2
+        exit 1
+    }
+    echo "installed .[dev]"
+else
+    echo "already present"
+fi
+echo
 
 echo "=============================================="
 echo " trovell local CI — $ROOT"

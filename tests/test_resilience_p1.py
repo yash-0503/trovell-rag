@@ -310,6 +310,15 @@ def test_the_job_store_uses_wal_and_a_busy_timeout(tmp_path):
 
 
 def test_the_ocr_adapter_counts_its_failures():
+    # The adapter's constructor loads the OCR engine, so the engine has
+    # to be installed for this test to run. It is an optional extra:
+    # `rapidocr-onnxruntime` pulls in ONNX Runtime and OpenCV, which is
+    # a lot to require of anyone running the suite. The test itself
+    # never uses the engine — it replaces it with one that raises.
+    pytest.importorskip(
+        "rapidocr_onnxruntime",
+        reason="the optional `ocr` extra is not installed",
+    )
     from trovell.ocr_adapter import RapidOCRAdapter
 
     adapter = RapidOCRAdapter(lang="eng")

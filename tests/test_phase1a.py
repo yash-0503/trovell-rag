@@ -12,7 +12,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-import fitz
 import pytest
 
 from trovell.job_store import JobStore
@@ -99,6 +98,12 @@ def test_is_phantom_table_unit():
     real page-4 data table survives."""
     if not DEV_EXAMPLE_PDF.exists():
         pytest.skip("dev-example.pdf not present")
+    # PyMuPDF's table finder is the thing under test here, and it is
+    # only reachable through the optional `fast-pdf` extra. The import is
+    # local so the rest of this module runs without it.
+    fitz = pytest.importorskip(
+        "fitz", reason="the optional `pymupdf` extra is not installed"
+    )
     parser = UniversalParser()
     doc = fitz.open(str(DEV_EXAMPLE_PDF))
     page = doc[3]  # page 4
@@ -188,17 +193,21 @@ def test_job_store_get_missing_returns_none(tmp_path):
 def test_encrypted_pdf_raises_value_error(tmp_path):
     """Encrypted PDFs (or any FileDataError input) must surface as a
     ValueError with a user-readable message, not an uncaught RuntimeError
-    leaking through to a 500. Different PyMuPDF versions raise different
+    leaking through to a 500. Different PDF libraries raise different
     exception classes for encrypted PDFs; we assert on the error MESSAGE,
     not the exception type, to stay portable."""
-    import fitz
-    doc = fitz.open()
-    page = doc.new_page()
-    page.insert_text((50, 50), "secret content")
+    # The PDF is written with pypdf, not PyMuPDF. PyMuPDF is AGPL and an
+    # opt-in extra; a test that needs an encrypted PDF must not be the
+    # reason every checkout installs it. pypdf is BSD-licensed, pure
+    # Python, and writes the same encrypted bytes.
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
     out = tmp_path / "encrypted.pdf"
-    doc.save(str(out), encryption=fitz.PDF_ENCRYPT_AES_256,
-              owner_pw="secret", user_pw="secret")
-    doc.close()
+    with open(out, "wb") as fh:
+        writer.encrypt("secret")
+        writer.write(fh)
 
     parser = UniversalParser()
     with pytest.raises(ValueError, match=r"(?i)password|encrypt|unreadable"):
@@ -207,7 +216,7 @@ def test_encrypted_pdf_raises_value_error(tmp_path):
 
 def test_corrupt_pdf_raises_value_error():
     """Random non-PDF bytes must produce a clean ValueError, not a
-    PyMuPDF RuntimeError leaking to a 500."""
+    PDF-library RuntimeError leaking to a 500."""
     parser = UniversalParser()
     with pytest.raises(ValueError, match=r"(?i)corrupt|unreadable"):
         parser.parse(b"this is definitely not a pdf", "bad.pdf", "application/pdf")
