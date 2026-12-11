@@ -25,6 +25,11 @@ services:
     ports:
       - "8000:8000"
     profiles: ["qdrant", "pgvector"] # Runs in both profiles
+    # Docker's default is 10s, and it SIGKILLs the container when the
+    # grace period runs out. The API needs SHUTDOWN_GRACE_SECONDS (30
+    # by default) to finish its in-flight requests, so the container's
+    # grace period has to be longer than that.
+    stop_grace_period: 45s
     healthcheck:
       test: ["CMD", "python", "-m", "trovell.healthcheck"]
       interval: 10s
@@ -42,6 +47,11 @@ services:
     depends_on:
       api:
         condition: service_healthy
+    # The worker finishes the job it is on when it is asked to stop.
+    # Docker's default 10s is not long enough for that, and a SIGKILL
+    # mid-job leaves the job row in `running` until the stale-claim
+    # sweep hands it back to the queue.
+    stop_grace_period: 120s
     # The worker has no HTTP surface, so it gets no healthcheck; the
     # API's healthcheck covers the shared queue's liveness.
 

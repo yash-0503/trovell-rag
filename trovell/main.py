@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 
 # Import the existing embedder and DB adapters
 from trovell.adapters import build_store
-from trovell.config import data_path, env_bool, env_float, env_int, env_str
+from trovell.config import DEFAULTS, data_path, env_bool, env_float, env_int, env_str
 from trovell.corpus_index import CorpusBm25Index
 from trovell.embedder_config import build_embedder, default_base_url
 from trovell.errors import TrovellSetupError
@@ -98,6 +98,37 @@ job_store = JobStore(db_path=str(data_path("JOB_DB_PATH", "jobs.db")))
 INGEST_CONCURRENCY = env_int("INGEST_CONCURRENCY")
 _ingest_semaphore = asyncio.Semaphore(INGEST_CONCURRENCY)
 
+# The deadline on the inline ingest path. A client must not be able to
+# hold a request open for ever: a document that wedges the parser
+# would otherwise keep the connection — and a concurrency slot — for as
+# long as it liked. When the deadline passes the client gets a 504 and
+# the ingest carries on in the background (Python cannot preempt a
+# thread), so the deadline bounds the *wait*, not the work.
+INGEST_TIMEOUT_SECONDS = env_float("INGEST_TIMEOUT_SECONDS")
+if INGEST_TIMEOUT_SECONDS <= 0:
+    # A deadline of zero would fail every request. Fall back to the
+    # default rather than to "no deadline": the whole point of the
+    # deadline is that a client cannot wait for ever.
+    log.warning(
+        "INGEST_TIMEOUT_SECONDS=%s is not a usable deadline; using %s",
+        INGEST_TIMEOUT_SECONDS, DEFAULTS["INGEST_TIMEOUT_SECONDS"],
+    )
+    INGEST_TIMEOUT_SECONDS = float(DEFAULTS["INGEST_TIMEOUT_SECONDS"])
+
+# The inline ingest runs on a thread, because PyMuPDF / Qdrant / Ollama
+# are blocking and the event loop must stay responsive.
+#
+# The thread is a daemon thread on purpose. A `ThreadPoolExecutor` is
+# joined at interpreter exit, so a wedged ingest would hold the
+# process open for as long as it took — which is the shutdown half of
+# this defect: uvicorn's graceful shutdown would finish, and then the
+# process would refuse to exit. A daemon thread is dropped instead,
+# so the server can go down on the deadline rather than after it.
+#
+# The number of live ingest threads is bounded by the concurrency
+# semaphore, not by the thread count: one thread per ingest, at most
+# INGEST_CONCURRENCY of them.
+
 # /preview runs its parse and chunk on a dedicated executor, not the
 # loop's default one.
 #
@@ -164,6 +195,54 @@ async def _run_in_preview_pool(func, *args, **kwargs):
     ctx = contextvars.copy_context()
     call = functools.partial(ctx.run, func, *args, **kwargs)
     return await loop.run_in_executor(_get_preview_executor(), call)
+
+
+async def _run_in_ingest_thread(func, *args, **kwargs):
+    """Run a blocking call on a daemon thread and await it.
+
+    The context copy is the reason `asyncio.to_thread` does it:
+    the parse sees the same context the handler does.
+
+    The thread is a daemon, so a call that never returns does not keep
+    the process alive at shutdown.
+    """
+    loop = asyncio.get_running_loop()
+    ctx = contextvars.copy_context()
+    future = loop.create_future()
+    outcome: Dict[str, Any] = {}
+
+    def _set_outcome() -> None:
+        """Hand the outcome back to the awaiting coroutine.
+
+        Two ways this can find nobody listening: the loop may already
+        be closed — the ingest outlived the request that started it, or
+        the server is shutting down — and `call_soon_threadsafe` raises
+        then; and the future may already be settled, if the waiting
+        coroutine was cancelled while the parse was still running.
+        There is nobody left to tell either way, so the outcome is
+        dropped.
+        """
+        if future.done():
+            return
+        if "exc" in outcome:
+            future.set_exception(outcome["exc"])
+        else:
+            future.set_result(outcome.get("result"))
+
+    def _run() -> None:
+        try:
+            outcome["result"] = ctx.run(func, *args, **kwargs)
+        except BaseException as exc:  # noqa: BLE001 - reported to the caller
+            outcome["exc"] = exc
+        try:
+            loop.call_soon_threadsafe(_set_outcome)
+        except RuntimeError:
+            pass
+
+    threading.Thread(
+        target=_run, name="ingest", daemon=True,
+    ).start()
+    return await future
 
 
 # Config
@@ -904,6 +983,97 @@ def _parse_chunking_overrides(
     return mode, overrides
 
 
+async def _ingest_in_slot(
+    job_id: str,
+    final_doc_id: str,
+    file_bytes: bytes,
+    filename: str,
+    mime: str,
+    chunking_mode: str,
+    chunking_config: Optional[dict],
+) -> None:
+    """The ingest itself, holding one concurrency slot.
+
+    The slot is held until the ingest really finishes. A client that
+    has already been answered with a 504 does not get the slot back:
+    the thread behind it is still running, and handing the slot out
+    again would let the number of live ingests grow with the number
+    of timed-out clients.
+    """
+    async with _ingest_semaphore:
+        await _run_in_ingest_thread(
+            run_ingestion, job_id, final_doc_id, file_bytes, filename, mime,
+            parser, embedder, _get_db(), job_store,
+            chunking_mode, chunking_config,
+        )
+
+
+def _abandoned_ingest_done(task) -> None:
+    """The client was answered with a 504; the ingest finished after.
+
+    Its result is logged rather than returned. The corpus may have
+    changed — the document may have landed — so the cached lexical
+    index is dropped here too.
+    """
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        log.warning(
+            "ingest finished with an error after the client gave up: "
+            "%s: %s", type(exc).__name__, exc,
+        )
+    else:
+        log.info("ingest finished after the client gave up")
+    _invalidate_bm25_index()
+
+
+async def _ingest_under_deadline(
+    job_id: str,
+    final_doc_id: str,
+    file_bytes: bytes,
+    filename: str,
+    mime: str,
+    chunking_mode: str,
+    chunking_config: Optional[dict],
+) -> None:
+    """Run one ingest, bounded by INGEST_TIMEOUT_SECONDS.
+
+    The deadline covers the whole request — waiting for a concurrency
+    slot as well as the parse — so a client is never left waiting
+    for ever. When it passes, the client gets a 504 and the ingest
+    carries on in the background: Python cannot preempt a thread, so
+    the only honest thing to do is stop waiting for it.
+    """
+    task = asyncio.ensure_future(
+        _ingest_in_slot(
+            job_id, final_doc_id, file_bytes, filename, mime,
+            chunking_mode, chunking_config,
+        )
+    )
+    try:
+        done, _pending = await asyncio.wait({task}, timeout=INGEST_TIMEOUT_SECONDS)
+    except asyncio.CancelledError:
+        # The client went away. The ingest still finishes; nobody is
+        # left to hear how it went.
+        task.add_done_callback(_abandoned_ingest_done)
+        raise
+    if not done:
+        task.add_done_callback(_abandoned_ingest_done)
+        raise HTTPException(
+            504,
+            f"ingestion exceeded INGEST_TIMEOUT_SECONDS="
+            f"{INGEST_TIMEOUT_SECONDS:g}s (job_id={job_id})",
+        )
+    if task.cancelled():
+        # The ingest was cancelled rather than finished. There is
+        # nothing to report — the cancellation is the outcome.
+        raise asyncio.CancelledError()
+    exc = task.exception()
+    if exc is not None:
+        raise exc
+
+
 async def _run_one_ingestion(
     file_bytes: bytes,
     filename: str,
@@ -924,12 +1094,10 @@ async def _run_one_ingestion(
     final_doc_id = doc_id or str(uuid.uuid4())
     job_store.create(job_id, final_doc_id)
     try:
-        async with _ingest_semaphore:
-            await asyncio.to_thread(
-                run_ingestion, job_id, final_doc_id, file_bytes, filename, mime,
-                parser, embedder, _get_db(), job_store,
-                chunking_mode, chunking_config,
-            )
+        await _ingest_under_deadline(
+            job_id, final_doc_id, file_bytes, filename, mime,
+            chunking_mode, chunking_config,
+        )
     except HTTPException:
         raise
     except Exception as exc:

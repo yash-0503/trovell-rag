@@ -185,9 +185,25 @@ DEFAULTS: Dict[str, str] = {
     "JOB_DB_PATH": "jobs.db",
     "JOB_STALE_SECONDS": "1800",
     "INGEST_CONCURRENCY": "4",
+    # How long the inline /ingest path may take for one document before
+    # the client is answered with 504. A client must never be able to
+    # hold a request open for ever: a document that wedges the parser
+    # would otherwise keep the connection — and a concurrency slot —
+    # for as long as it liked.
+    "INGEST_TIMEOUT_SECONDS": "900",
+    # How long uvicorn waits for in-flight requests after a SIGTERM
+    # before it stops anyway. Without it, a shutdown waits on whatever
+    # the server is doing, and `docker stop` SIGKILLs the process
+    # mid-request.
+    "SHUTDOWN_GRACE_SECONDS": "30",
     "WORKER_POLL_BASE": "1.0",
     "WORKER_POLL_MAX": "10.0",
-    "WORKER_JOB_TIMEOUT": "0",
+    # The worker's per-job watchdog. It used to default to 0, which
+    # disabled it: one document that never finished wedged a worker
+    # for ever. Keep it below JOB_STALE_SECONDS — a job that outlives
+    # the stale sweep is reclaimed by another worker while the first
+    # is still working on it.
+    "WORKER_JOB_TIMEOUT": "1500",
     # -- misc --------------------------------------------------------------
     "LOG_LEVEL": "INFO",
     # The address `trovell serve` binds. Loopback by default: a fresh
@@ -523,9 +539,11 @@ class Settings:
     job_db_path: str = "jobs.db"
     job_stale_seconds: int = 1800
     ingest_concurrency: int = 4
+    ingest_timeout_seconds: float = 900.0
+    shutdown_grace_seconds: int = 30
     worker_poll_base: float = 1.0
     worker_poll_max: float = 10.0
-    worker_job_timeout: float = 0.0
+    worker_job_timeout: float = 1500.0
 
     # misc
     log_level: str = "INFO"
@@ -577,6 +595,8 @@ def get_settings() -> Settings:
         job_db_path=env_str("JOB_DB_PATH"),
         job_stale_seconds=env_int("JOB_STALE_SECONDS"),
         ingest_concurrency=env_int("INGEST_CONCURRENCY"),
+        ingest_timeout_seconds=env_float("INGEST_TIMEOUT_SECONDS"),
+        shutdown_grace_seconds=env_int("SHUTDOWN_GRACE_SECONDS"),
         worker_poll_base=env_float("WORKER_POLL_BASE"),
         worker_poll_max=env_float("WORKER_POLL_MAX"),
         worker_job_timeout=env_float("WORKER_JOB_TIMEOUT"),

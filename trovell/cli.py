@@ -1547,7 +1547,7 @@ def serve(
     """Run the FastAPI server with uvicorn. Reads .env from the cwd."""
     import uvicorn
 
-    from trovell.config import env_str
+    from trovell.config import DEFAULTS, env_int, env_str
 
     # Loopback unless the operator says otherwise. A fresh install used
     # to bind 0.0.0.0 with no API key, which put an open ingest
@@ -1564,12 +1564,30 @@ def serve(
     # `trovell` loads `.env` into the environment at import time, so
     # there is nothing to copy here — the FastAPI service sees exactly
     # the same values the CLI does.
+    #
+    # The graceful-shutdown window has to be a positive number of
+    # seconds. Zero is not "wait for ever" — it is "cancel every
+    # in-flight request now", which is the mid-ingest kill this is
+    # meant to prevent.
+    grace = env_int("SHUTDOWN_GRACE_SECONDS")
+    if grace <= 0:
+        grace = int(DEFAULTS["SHUTDOWN_GRACE_SECONDS"])
+        console.print(
+            f"[warn]SHUTDOWN_GRACE_SECONDS must be a positive number of "
+            f"seconds; using {grace}.[/]",
+        )
     uvicorn.run(
         "trovell.main:app",
         host=bind,
         port=port,
         reload=reload,
         log_level=env_str("LOG_LEVEL").lower(),
+        # How long uvicorn waits for in-flight requests after a SIGTERM
+        # before it stops anyway. Without it a shutdown waits on
+        # whatever the server is doing — an in-flight ingest — and
+        # `docker stop` SIGKILLs the process mid-request, which is how a
+        # half-written document and a job row stuck in `running` happen.
+        timeout_graceful_shutdown=grace,
     )
 
 

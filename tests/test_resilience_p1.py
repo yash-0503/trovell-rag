@@ -93,9 +93,17 @@ def test_the_server_binds_loopback_by_default():
 
 def test_the_container_still_binds_everywhere():
     """The image runs uvicorn directly with --host 0.0.0.0, so the
-    CLI default does not change what the container does."""
+    CLI default does not change what the container does.
+
+    The CMD is a shell form, so the flag and its value are two words
+    rather than two quoted JSON elements — the assertion is on the
+    command, not on how it is spelled.
+    """
     dockerfile = (Path(__file__).resolve().parent.parent / "Dockerfile").read_text()
-    assert '"--host", "0.0.0.0"' in dockerfile
+    cmd = next(
+        line for line in dockerfile.splitlines() if line.startswith("CMD ")
+    )
+    assert "--host 0.0.0.0" in cmd
 
 
 # ---------------------------------------------------------------------------
