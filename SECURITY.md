@@ -7,8 +7,7 @@ Please **do not open a public issue** for a security problem.
 Use **GitHub's private vulnerability reporting**:
 <https://github.com/yash-0503/trovell-rag/security/advisories/new>
 
-(That link works once *Settings -> Security -> Private vulnerability
-reporting* is enabled on the repository. If it is not, email
+(If it is not working email us at 
 `security@trovell.tech` directly.)
 
 Include:
