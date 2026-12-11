@@ -93,9 +93,17 @@ def test_the_server_binds_loopback_by_default():
 
 def test_the_container_still_binds_everywhere():
     """The image runs uvicorn directly with --host 0.0.0.0, so the
-    CLI default does not change what the container does."""
+    CLI default does not change what the container does.
+
+    The CMD is a shell form, so the flag and its value are two words
+    rather than two quoted JSON elements — the assertion is on the
+    command, not on how it is spelled.
+    """
     dockerfile = (Path(__file__).resolve().parent.parent / "Dockerfile").read_text()
-    assert '"--host", "0.0.0.0"' in dockerfile
+    cmd = next(
+        line for line in dockerfile.splitlines() if line.startswith("CMD ")
+    )
+    assert "--host 0.0.0.0" in cmd
 
 
 # ---------------------------------------------------------------------------
@@ -302,6 +310,15 @@ def test_the_job_store_uses_wal_and_a_busy_timeout(tmp_path):
 
 
 def test_the_ocr_adapter_counts_its_failures():
+    # The adapter's constructor loads the OCR engine, so the engine has
+    # to be installed for this test to run. It is an optional extra:
+    # `rapidocr-onnxruntime` pulls in ONNX Runtime and OpenCV, which is
+    # a lot to require of anyone running the suite. The test itself
+    # never uses the engine — it replaces it with one that raises.
+    pytest.importorskip(
+        "rapidocr_onnxruntime",
+        reason="the optional `ocr` extra is not installed",
+    )
     from trovell.ocr_adapter import RapidOCRAdapter
 
     adapter = RapidOCRAdapter(lang="eng")

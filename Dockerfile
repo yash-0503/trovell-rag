@@ -72,4 +72,11 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD ["python", "-m", "trovell.healthcheck"]
 
-CMD ["uvicorn", "trovell.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# The graceful-shutdown window, the same value `trovell serve` uses.
+# It has to be passed here as well: this CMD runs uvicorn directly, so
+# it does not go through the CLI, and without the flag a SIGTERM waits
+# on the in-flight requests for ever — until `docker stop` SIGKILLs
+# the container mid-ingest.
+#
+# `exec` keeps uvicorn as PID 1, so it still receives the SIGTERM.
+CMD ["sh", "-c", "exec uvicorn trovell.main:app --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown ${SHUTDOWN_GRACE_SECONDS:-30}"]

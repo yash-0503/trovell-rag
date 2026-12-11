@@ -94,16 +94,7 @@ def test_multi_file_ingest_returns_list_of_jobs(app_with_mocks):
     app, parser, embedder, db = app_with_mocks
     client = TestClient(app)
 
-    # Build two minimal valid PDF byte streams (PyMuPDF is happy with empty).
-    import fitz
-    def make_pdf(name):
-        d = fitz.open()
-        d.new_page()
-        out = io.BytesIO()
-        d.save(out)
-        d.close()
-        return (name, out.getvalue(), "application/pdf")
-
+    # Two minimal valid PDF byte streams.
     f1 = ("a.pdf", b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<<>>\nendobj\nxref\n0 1\n0000000000 65535 f\ntrailer\n<<>>\nstartxref\n9\n%%EOF", "application/pdf")
     f2 = ("b.pdf", b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<<>>\nendobj\nxref\n0 1\n0000000000 65535 f\ntrailer\n<<>>\nstartxref\n9\n%%EOF", "application/pdf")
 

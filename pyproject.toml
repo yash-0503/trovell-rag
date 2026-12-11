@@ -163,9 +163,12 @@ dev = [
     "pytest-asyncio>=0.23",
     "ruff>=0.6",
     "mypy>=1.10",
-    # Two test files build synthetic PDFs with fitz. The product itself
-    # does not need PyMuPDF — the default backend is pdfplumber.
-    "pymupdf>=1.24.0",
+    # A test writes an encrypted PDF to check that the parser rejects it
+    # with a readable error. pypdf does that in pure Python and is
+    # BSD-licensed; PyMuPDF would do it too, but it is AGPL and an
+    # opt-in extra, and a test must not be the reason every checkout
+    # installs it.
+    "pypdf>=4.0",
     # scripts/record_visualizer_gif.py drives a real Chrome over the
     # DevTools protocol and writes the GIF with Pillow. A maintainer
     # tool, not a dependency of the product.
