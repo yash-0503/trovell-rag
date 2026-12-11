@@ -277,9 +277,42 @@ class RapidOCRAdapter(OcrFailureCounter):
         The engine returns one entry per detected text line
         ([box, text, score]); the lines are joined with newlines in
         reading order.
+
+        The call is bounded by ``self.timeout``, matching the Tesseract
+        path (which passes its timeout to pytesseract). ONNX inference
+        cannot be interrupted, so the engine runs on a daemon thread and
+        the caller stops waiting once the timeout passes: a pathological
+        image returns "" as a recorded OCR failure instead of hanging
+        the calling thread indefinitely. The abandoned thread is a
+        daemon, so neither the caller nor process shutdown waits for it,
+        and the next page gets a fresh thread rather than queueing
+        behind the wedged call. A timeout of None waits indefinitely.
         """
+        timeout = getattr(self, "timeout", 30.0)
+        outcome: dict = {}
+
+        def _run() -> None:
+            try:
+                outcome["value"] = self._engine(image_bytes)
+            except Exception as exc:  # recorded on the calling thread below
+                outcome["error"] = exc
+
+        worker = threading.Thread(target=_run, name="rapidocr-transcribe", daemon=True)
+        worker.start()
+        worker.join(timeout)
+
+        if worker.is_alive():
+            reason = f"TimeoutError: RapidOCR timed out after {timeout}s"
+            self._record_failure(reason)
+            log.warning("RapidOCR transcription failed (%s)", reason)
+            return ""
+        if "error" in outcome:
+            exc = outcome["error"]
+            self._record_failure(f"{type(exc).__name__}: {exc}")
+            log.warning("RapidOCR transcription failed (%s: %s)", type(exc).__name__, exc)
+            return ""
         try:
-            result, _elapse = self._engine(image_bytes)
+            result, _elapse = outcome["value"]
         except Exception as exc:
             self._record_failure(f"{type(exc).__name__}: {exc}")
             log.warning("RapidOCR transcription failed (%s: %s)", type(exc).__name__, exc)
