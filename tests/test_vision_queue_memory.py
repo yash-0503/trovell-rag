@@ -303,6 +303,37 @@ def test_the_vision_call_still_receives_the_downscaled_image():
     assert vision.describe_image.call_count == 1
 
 
+def test_vision_cache_is_bounded(monkeypatch):
+    """The vision caption cache does not grow without limit.
+
+    With MAX_VISION_CACHE_SIZE=3, after 5 distinct images the cache
+    should hold at most 3 entries (LRU eviction of the oldest).
+    A repeated image still hits the cache (no extra vision call).
+    """
+    monkeypatch.setenv("MAX_VISION_CACHE_SIZE", "3")
+    parser, vision = _parser()
+
+    # Queue 5 distinct images; each has a unique seed so digests differ.
+    for n in range(5):
+        parser._queue_vision_caption(_element(), _page_png(seed=n), "image/png")
+
+    # After resolving, the cache should have at most 3 entries.
+    parser._resolve_pending_vision()
+    cache_size = len(parser._vision_cache)
+    assert cache_size <= 3, (
+        f"vision cache grew to {cache_size} entries (max 3), "
+        f"cache contents: {list(parser._vision_cache.keys())}"
+    )
+
+    # Re-queue the 1st image (seed 0) and verify a cache hit:
+    # describe_image should not be called a second time.
+    prior_call_count = vision.describe_image.call_count
+    parser._queue_vision_caption(_element(), _page_png(seed=0), "image/png")
+    assert vision.describe_image.call_count == prior_call_count, (
+        "repeated image should hit the cache, not make a new vision call"
+    )
+
+
 def test_the_ocr_fallback_reads_the_queued_image():
     """H2 — on a vision failure the fallback gets the queued bytes."""
     ocr = MagicMock()

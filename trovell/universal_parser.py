@@ -60,7 +60,7 @@ import random
 import re
 import threading
 import time
-from collections import Counter, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from dataclasses import dataclass, field
 from typing import Optional, Protocol
 
@@ -380,7 +380,8 @@ class UniversalParser:
         # The caption cache is shared on purpose: it is keyed by the
         # image digest, so a hit is always the right caption, and two
         # documents with the same logo should only pay for it once.
-        self._vision_cache: dict[str, str] = {}   # sha256(downscaled bytes) -> caption
+        self._vision_cache: OrderedDict[str, str] = OrderedDict()   # sha256(downscaled bytes) -> caption
+        self._vision_cache_max_size = env_int("MAX_VISION_CACHE_SIZE")
 
     # -- public entrypoint ------------------------------------------------
 
@@ -1675,6 +1676,7 @@ class UniversalParser:
         cache = self._vision_cache
         if digest in cache:
             element.text = cache[digest]
+            cache.move_to_end(digest)  # mark as recently used
             return
         state = self._parse_state()
         if (self.max_vision_calls_per_doc is not None
@@ -1771,6 +1773,8 @@ class UniversalParser:
                     continue
                 element.text = caption
                 self._vision_cache[digest] = caption
+                if self._vision_cache_max_size and len(self._vision_cache) > self._vision_cache_max_size:
+                    self._vision_cache.popitem(last=False)  # evict LRU entry
 
         state = self._parse_state()
         freed = state["pending_bytes"]
