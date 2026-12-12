@@ -191,9 +191,9 @@ You pick one with `chunking_mode`:
 
 | Mode | Strategy | Sizes |
 |---|---|---|
-| `auto` (default) | `structure_aware` | 700 chars, 100 overlap |
-| `balanced` | `baseline` | 1000 chars, 150 overlap |
-| `precise` | `structure_aware` | 700 chars, 100 overlap |
+| `auto` | `structure_aware` | 1200 chars, 100 overlap |
+| `balanced` (default) | `baseline` | 1000 chars, 150 overlap |
+| `precise` | `structure_aware` | 1200 chars, 100 overlap |
 | `context_rich` | `parent_child` | 1000-char children under 3000-char parents |
 | `custom` | any of the five | yours |
 
@@ -236,7 +236,7 @@ list, with comments, is in `.env.example`.
 | `OCR_PROVIDER` | `tesseract` | `tesseract` or `rapidocr` |
 | `OCR_LANG` | `eng` | Language code |
 | `RERANK_ENABLED` | `0` | Cross-encoder reranking |
-| `RERANK_BACKEND` | `bge-local` | `bge-local`, `flashrank` or `cohere` |
+| `RERANK_BACKEND` | — | `bge-local`, `flashrank` or `cohere`; unset = `bge-local` |
 | `RERANK_MODEL` | provider default | Cross-encoder id |
 | `VISION_ENABLED` | `0` | Caption images with a vision model |
 | `TROVELL_PDF_BACKEND` | `pdfplumber` | PDF library: `pdfplumber` or `pymupdf` |
