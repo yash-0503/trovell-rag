@@ -368,6 +368,7 @@ class UniversalParser:
         self.ocr = ocr_adapter
         self.max_vision_calls_per_doc = max_vision_calls_per_doc
         self.vision_concurrency = vision_concurrency
+        self._vision_cache_max_size = env_int("MAX_VISION_CACHE_SIZE", default=0)
         self._docx_page_by_heading = docx_page_by_heading
         # Per-parse state is per-thread. The parser is a singleton shared
         # by every request, and `/ingest` runs up to INGEST_CONCURRENCY
@@ -1819,6 +1820,9 @@ class UniversalParser:
                 continue
             element.text = caption
             self._vision_cache[digest] = caption
+            if self._vision_cache_max_size and len(self._vision_cache) > self._vision_cache_max_size:
+                oldest_key = next(iter(self._vision_cache))
+                del self._vision_cache[oldest_key]  # evict LRU entry
 
         state = self._parse_state()
         freed = state["pending_bytes"]
