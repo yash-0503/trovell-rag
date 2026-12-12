@@ -344,3 +344,38 @@ def test_an_ocr_fallback_failure_is_not_counted_as_another_page():
     parser._resolve_pending_vision()
 
     assert parser.last_parse_ocr_failures == 1
+
+
+def test_vision_calls_run_on_bounded_daemon_threads():
+    """A ThreadPoolExecutor joins its workers at exit, so one wedged
+    vision call would hold the process open at shutdown. The calls
+    run on daemon threads gated by a semaphore acquired *before* the
+    thread starts, so no more than `vision_concurrency` of them exist
+    however long the queue is — and none of them can block exit."""
+    parser, _ = _parser(vision_concurrency=2)
+    lock = threading.Lock()
+    running = 0
+    peak = 0
+    daemons: list[bool] = []
+
+    def describe(*args, **kwargs):
+        nonlocal running, peak
+        current = threading.current_thread()
+        with lock:
+            running += 1
+            peak = max(peak, running)
+            daemons.append(current.daemon)
+        time.sleep(0.05)
+        with lock:
+            running -= 1
+        return "caption"
+
+    parser._describe_with_retry = describe
+    for seed in range(6):
+        parser._queue_vision_caption(_element(), _page_png(seed=seed), "image/png")
+
+    parser._resolve_pending_vision()
+
+    assert peak <= 2, f"{peak} vision calls ran at once; the bound allows 2"
+    assert len(daemons) == 6
+    assert all(daemons), "a vision worker is not a daemon thread"

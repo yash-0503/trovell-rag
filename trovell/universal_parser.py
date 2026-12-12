@@ -1737,60 +1737,78 @@ class UniversalParser:
             self._resolve_pending_vision()
 
     def _resolve_pending_vision(self) -> None:
-        """Runs all queued vision calls concurrently (bounded by semaphore)
-        using daemon threads instead of ThreadPoolExecutor, so a wedged call
-        cannot block interpreter shutdown."""
+        """Runs all queued vision calls concurrently on daemon threads.
+
+        A slot is acquired from a bounded semaphore *before* a thread
+        is started and released by that thread when its call returns,
+        so at most `vision_concurrency` vision threads ever exist —
+        the semaphore, not a pool, is what bounds the thread count.
+        The threads are daemons, deliberately not a
+        `ThreadPoolExecutor`'s workers: an executor joins its workers
+        from an atexit hook, so one wedged vision/OCR call would hold
+        the process open at shutdown (and through a `docker stop`'s
+        grace period) until SIGKILL. A daemon thread is abandoned at
+        exit instead. This mirrors `RapidOCRAdapter.transcribe` in
+        trovell/ocr_adapter.py, which uses the same pattern.
+        """
         pending = self._parse_state()["pending"]
         if not pending:
             return
 
-        concurrency = self.vision_concurrency
-        semaphore = threading.BoundedSemaphore(concurrency)
+        semaphore = threading.BoundedSemaphore(max(1, self.vision_concurrency))
         results: list[Optional[tuple]] = [None] * len(pending)
-        lock = threading.Lock()
-        threads: list[threading.Thread] = []
 
         def _call_item(idx: int, item: tuple) -> None:
+            (element, vision_bytes, mime, context, digest,
+             truncate_summary, max_tokens, ocr_text) = item
             try:
-                if not semaphore.acquire(blocking=True):
-                    with lock:
-                        results[idx] = (item[0], item[1], None, None, "")
-                    return
-                try:
-                    element, vision_bytes, mime, context, digest = (
-                        item[0], item[1], item[2], item[3], item[4]
-                    )
-                    truncate_summary = item[5]
-                    max_tokens = item[6]
-                    ocr_text = item[7]
-                    caption = self._describe_with_retry(
-                        vision_bytes, mime, context, max_tokens,
-                    )
-                    if truncate_summary:
-                        caption = self._truncate_caption(caption)
-                    with lock:
-                        results[idx] = (element, digest, caption, None, "")
-                except Exception as e:
-                    log.warning(
-                        "Vision call failed (%s: %s)", type(e).__name__, e,
-                    )
-                    with lock:
-                        results[idx] = (item[0], item[1], None, None, "")
+                caption = self._describe_with_retry(
+                    vision_bytes, mime, context, max_tokens,
+                )
+                if truncate_summary:
+                    caption = self._truncate_caption(caption)
+                results[idx] = (element, digest, caption, None, "")
+            except Exception as e:
+                log.warning(
+                    "Vision call failed (%s: %s)", type(e).__name__, e,
+                )
+                # The image comes back with the failure so the OCR
+                # fallback can recover the content — the downscaled
+                # bytes the call was made with, and the digest the
+                # caption would have been cached under.
+                results[idx] = (element, digest, None, vision_bytes, ocr_text)
             finally:
                 semaphore.release()
 
+        threads: list[threading.Thread] = []
         for idx, item in enumerate(pending):
+            # Acquire BEFORE starting the thread: a thread that is
+            # still waiting for a slot must not exist yet, or the
+            # thread count grows with the queue instead of staying
+            # bounded by the semaphore.
+            semaphore.acquire()
             t = threading.Thread(
                 target=_call_item, args=(idx, item), daemon=True,
                 name="vision-transcribe",
             )
-            t.start()
+            try:
+                t.start()
+            except Exception:
+                # The thread never ran, so its `finally` never will:
+                # hand the slot back rather than leaking it.
+                semaphore.release()
+                raise
             threads.append(t)
 
         for t in threads:
             t.join()
 
-        for idx, (element, digest, caption, failed_bytes, ocr_text) in enumerate(results):
+        for result in results:
+            if result is None:  # pragma: no cover - only a BaseException
+                # escaping a worker (e.g. KeyboardInterrupt) leaves no
+                # outcome; shutdown is already underway in that case.
+                continue
+            element, digest, caption, failed_bytes, ocr_text = result
             if caption is None:
                 # A failed vision call must not lose the content.
                 # OCR reads the same page exactly, and costs a
