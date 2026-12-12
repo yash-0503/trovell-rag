@@ -39,11 +39,24 @@ from typing import Any, Dict, Optional, Tuple
 
 log = logging.getLogger("ingest.ocr")
 
+#: How long a single page may take to OCR, in seconds.
+#:
+#: Both adapters bound a page by this. Tesseract runs the binary as a
+#: subprocess and kills it on timeout; RapidOCR cannot interrupt an ONNX
+#: inference, so it gives up on the call and lets the daemon thread
+#: finish on its own.
+#:
+#: Overridable with the ``OCR_TIMEOUT`` environment variable — a slow
+#: page is a page worth waiting for, and the right threshold depends
+#: on the page (a scanned form and a full page of dense text differ).
+DEFAULT_OCR_TIMEOUT = 30.0
+
 __all__ = [
     "OcrFailureCounter",
     "TesseractOCRAdapter",
     "RapidOCRAdapter",
     "build_ocr_adapter",
+    "DEFAULT_OCR_TIMEOUT",
 ]
 
 
@@ -71,6 +84,15 @@ class OcrFailureCounter:
 
     def __init__(self) -> None:
         self._local = threading.local()
+
+    def transcribe(self, image_bytes: bytes, lang: Optional[str] = None) -> str:
+        """Extract text from one image. Each concrete adapter implements
+        this; the base class only carries the failure accounting.
+
+        It is declared here because `transcribe_for_fallback` calls it,
+        and because it is the adapter contract the parser uses.
+        """
+        raise NotImplementedError
 
     @property
     def failures(self) -> int:
@@ -124,7 +146,7 @@ class TesseractOCRAdapter(OcrFailureCounter):
     """
 
     def __init__(self, lang: str = "eng", tesseract_cmd: Optional[str] = None,
-                 timeout: float = 30.0):
+                 timeout: float = DEFAULT_OCR_TIMEOUT):
         super().__init__()
         try:
             import pytesseract
@@ -223,7 +245,7 @@ class RapidOCRAdapter(OcrFailureCounter):
     #: Languages the bundled PP-OCRv4 recognition model covers.
     SUPPORTED_LANGS = frozenset({"eng", "en", "chi", "ch", "zh", "zho"})
 
-    def __init__(self, lang: str = "eng", timeout: float = 30.0):
+    def __init__(self, lang: str = "eng", timeout: float = DEFAULT_OCR_TIMEOUT):
         super().__init__()
         try:
             from rapidocr_onnxruntime import RapidOCR
@@ -278,6 +300,14 @@ class RapidOCRAdapter(OcrFailureCounter):
         ([box, text, score]); the lines are joined with newlines in
         reading order.
 
+        `lang` is accepted for parity with the Tesseract adapter, which
+        can be pointed at another language's data files per call. The
+        bundled PP-OCRv4 model reads Chinese and English and cannot be
+        switched per call, so the per-call override is ignored here and
+        the adapter's own `lang` (validated at construction) is used.
+        No caller passes it — the parser always lets the adapter
+        decide — so this only keeps the two adapters interchangeable.
+
         The call is bounded by ``self.timeout``, like the Tesseract
         path. An ONNX inference cannot be interrupted, so the engine
         runs on a worker thread and the caller stops waiting once the
@@ -308,7 +338,11 @@ class RapidOCRAdapter(OcrFailureCounter):
             target=_run, name="rapidocr-transcribe", daemon=True,
         )
         worker.start()
-        worker.join(timeout)
+        # `join(None)` waits for ever; `join(0)` returns immediately,
+        # which would report every page as a timeout. A timeout of 0
+        # means "no deadline" (the same convention as
+        # WORKER_JOB_TIMEOUT), so it is passed on as None.
+        worker.join(timeout if timeout > 0 else None)
 
         if worker.is_alive():
             # The inference is still running and cannot be stopped. The
@@ -363,18 +397,30 @@ def build_ocr_adapter(
     Raises RuntimeError with an actionable message when the provider is
     unknown or its dependencies are missing — the caller decides
     whether that is fatal (the API) or a warning (the worker).
+
+    The per-page timeout comes from ``OCR_TIMEOUT`` (see
+    ``DEFAULT_OCR_TIMEOUT``); a value of 0 or less means "no deadline",
+    which the Tesseract path passes through to pytesseract and the
+    RapidOCR path treats as an unbounded wait.
     """
-    from trovell.config import env_str
+    from trovell.config import env_float, env_str
 
     chosen = (provider or env_str("OCR_PROVIDER") or "tesseract").strip().lower()
     language = lang or env_str("OCR_LANG") or "eng"
+    timeout = env_float("OCR_TIMEOUT", DEFAULT_OCR_TIMEOUT)
+    if timeout <= 0:
+        # 0 is the conventional "no limit" (the same convention as
+        # WORKER_JOB_TIMEOUT and MAX_VISION_QUEUE_BYTES). It is passed
+        # through as-is rather than being turned into a real deadline.
+        timeout = 0.0
 
     if chosen == "rapidocr":
-        return RapidOCRAdapter(lang=language)
+        return RapidOCRAdapter(lang=language, timeout=timeout)
     if chosen in ("tesseract", ""):
         return TesseractOCRAdapter(
             lang=language,
             tesseract_cmd=tesseract_cmd or (env_str("TESSERACT_CMD") or None),
+            timeout=timeout,
         )
     raise RuntimeError(
         f"Unknown OCR_PROVIDER {chosen!r}. Expected 'tesseract' or 'rapidocr'."
