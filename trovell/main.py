@@ -1,7 +1,6 @@
 import asyncio
 import base64
 import contextvars
-import functools
 import logging
 import os
 import sys
@@ -9,7 +8,6 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
@@ -129,8 +127,8 @@ if INGEST_TIMEOUT_SECONDS <= 0:
 # semaphore, not by the thread count: one thread per ingest, at most
 # INGEST_CONCURRENCY of them.
 
-# /preview runs its parse and chunk on a dedicated executor, not the
-# loop's default one.
+# /preview runs its parse and chunk on dedicated daemon threads, not
+# the loop's default executor.
 #
 # `asyncio.to_thread` uses the default executor, which is shared with
 # every other `to_thread` call in the process — /search's embedder
@@ -142,12 +140,14 @@ if INGEST_TIMEOUT_SECONDS <= 0:
 # them — the availability problem the off-loop fix was meant to
 # remove, recreated under load.
 #
-# A dedicated executor with a small, fixed number of workers bounds
-# the damage: previews can only ever occupy that many threads, and
-# the rest of the server's thread pool is untouched.
+# Admission (`_try_admit_preview`) bounds the damage instead of a
+# pool: at most PREVIEW_CONCURRENCY previews are admitted at once, so
+# at most that many daemon threads exist, and the rest of the server
+# is untouched. The threads are daemons — not a ThreadPoolExecutor,
+# whose atexit hook joins its workers — for the same reason as the
+# ingest thread above: a wedged parse must not hold the process (or a
+# `docker stop`) open at shutdown.
 PREVIEW_CONCURRENCY = max(1, env_int("PREVIEW_CONCURRENCY"))
-_preview_executor: Optional[ThreadPoolExecutor] = None
-_preview_executor_lock = threading.Lock()
 _preview_admission_lock = threading.Lock()
 _admitted_previews = 0
 
@@ -168,36 +168,22 @@ def _release_preview_slot() -> None:
         _admitted_previews -= 1
 
 
-def _get_preview_executor() -> ThreadPoolExecutor:
-    """The thread pool /preview's blocking work runs on.
-
-    Built on first use and torn down with the app, so a reload starts
-    with a clean pool rather than a shut-down one.
-    """
-    global _preview_executor
-    with _preview_executor_lock:
-        if _preview_executor is None:
-            _preview_executor = ThreadPoolExecutor(
-                max_workers=PREVIEW_CONCURRENCY,
-                thread_name_prefix="preview",
-            )
-        return _preview_executor
-
-
 async def _run_in_preview_pool(func, *args, **kwargs):
-    """Run a blocking call on the preview executor.
+    """Run a blocking preview call on a daemon thread.
 
-    `asyncio.to_thread` also copies the caller's context into the
-    worker thread, so the parse sees the same context the handler
-    does — `run_in_executor` does not do that on its own.
+    No ThreadPoolExecutor and no invented deadline: admission via
+    `_try_admit_preview` caps how many of these threads can exist,
+    the thread is a daemon so a wedged call cannot block interpreter
+    shutdown (an executor's atexit hook joins its workers), and the
+    call runs for as long as it takes — a preview parse legitimately
+    exceeds any small fixed timeout, so none is imposed here.
     """
-    loop = asyncio.get_running_loop()
-    ctx = contextvars.copy_context()
-    call = functools.partial(ctx.run, func, *args, **kwargs)
-    return await loop.run_in_executor(_get_preview_executor(), call)
+    return await _run_in_ingest_thread(
+        func, *args, _thread_name="preview", **kwargs,
+    )
 
 
-async def _run_in_ingest_thread(func, *args, **kwargs):
+async def _run_in_ingest_thread(func, *args, _thread_name="ingest", **kwargs):
     """Run a blocking call on a daemon thread and await it.
 
     The context copy is the reason `asyncio.to_thread` does it:
@@ -240,7 +226,7 @@ async def _run_in_ingest_thread(func, *args, **kwargs):
             pass
 
     threading.Thread(
-        target=_run, name="ingest", daemon=True,
+        target=_run, name=_thread_name, daemon=True,
     ).start()
     return await future
 
@@ -574,14 +560,10 @@ async def lifespan(app: FastAPI):
             _get_db().close()
         except Exception as exc:  # pragma: no cover - shutdown path
             log.warning("could not close the vector store: %s", exc)
-        # H1 — the preview pool's worker threads. They are idle after the
-        # last request, but they are still threads; a reload would
-        # otherwise leave the old ones behind.
-        global _preview_executor
-        with _preview_executor_lock:
-            executor, _preview_executor = _preview_executor, None
-        if executor is not None:
-            executor.shutdown(wait=False)
+        # Preview work runs on per-request daemon threads (see
+        # _run_in_preview_pool): there is no pool to shut down, and a
+        # wedged preview thread is abandoned at exit rather than
+        # joined, so shutdown never waits on it.
 
 
 app = FastAPI(title="Trovell", lifespan=lifespan)

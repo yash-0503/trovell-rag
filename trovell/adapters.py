@@ -14,7 +14,12 @@ import logging
 from contextlib import contextmanager
 from typing import Any, Dict, List, Optional, Protocol
 
-from tenacity import retry, stop_after_attempt, wait_exponential
+from tenacity import (
+    retry,
+    retry_if_not_exception_type,
+    stop_after_attempt,
+    wait_exponential,
+)
 
 from trovell.config import DEFAULTS, data_path
 from trovell.models import ChunkRecord, source_fields
@@ -128,6 +133,37 @@ _PG_SCHEMA_VERSION_EXPR = (
     "(CASE WHEN payload->>'schema_version' ~ '^[0-9]+$' "
     "THEN (payload->>'schema_version')::int END)"
 )
+
+
+def _chunk_embedding(chunk: ChunkRecord) -> List[float]:
+    """The chunk's embedding, or a loud failure.
+
+    `ChunkRecord.embedding` is optional because a chunk exists before
+    the embedder runs; by the time a chunk reaches a vector store it
+    must have been embedded. The backends do not agree on what a
+    missing embedding means — Qdrant's `PointStruct` rejects
+    `vector=None` but accepts `vector=[]`, so coercing `None` to
+    `[]` (done to satisfy the type checker) silently wrote an empty
+    vector there, while pgvector would store a NULL. So every
+    backend raises the same `ValueError` here instead: a chunk with
+    no embedding was never embedded, which is a pipeline bug, not
+    data to store.
+    """
+    embedding = getattr(chunk, "embedding", None)
+    if embedding is None or len(embedding) == 0:
+        raise ValueError(
+            "chunk has no embedding "
+            f"(chunk_id={getattr(chunk, 'chunk_id', None)!r})"
+        )
+    return embedding
+
+
+def _require_chunk_embeddings(chunks: List[ChunkRecord]) -> None:
+    """Validate a whole batch up front, before any of it is written
+    (or, in `replace_chunks`, before the previous version is deleted).
+    """
+    for chunk in chunks:
+        _chunk_embedding(chunk)
 
 
 # Protocols
@@ -340,9 +376,9 @@ class OpenAICompatibleEmbedder:
                     "The vector store's collection may have to be re-created "
                     "at the new dimension",
                 ),
+                actual_dim=actual,
+                expected_dim=expected,
             )
-            error.actual_dim = actual
-            error.expected_dim = expected
             raise error
 
     @property
@@ -452,13 +488,20 @@ class QdrantAdapter:
                 name, type(exc).__name__, exc,
             )
 
-    @retry(wait=wait_exponential(multiplier=1, min=2, max=10), stop=stop_after_attempt(3))
+    @retry(
+        wait=wait_exponential(multiplier=1, min=2, max=10),
+        stop=stop_after_attempt(3),
+        # A missing embedding is a programming error, not a transient
+        # store failure: retrying it would only delay the same raise.
+        retry=retry_if_not_exception_type(ValueError),
+    )
     def upsert(self, chunks: List[ChunkRecord], batch_size: int = 100) -> None:
+        _require_chunk_embeddings(chunks)
         from qdrant_client.models import PointStruct
 
         for i in range(0, len(chunks), batch_size):
             batch = chunks[i:i+batch_size]
-            points = [PointStruct(id=c.chunk_id, vector=c.embedding, payload=c.model_dump(exclude={"embedding"})) for c in batch]
+            points = [PointStruct(id=c.chunk_id, vector=_chunk_embedding(c), payload=c.model_dump(exclude={"embedding"})) for c in batch]
             self.client.upsert(collection_name="documents", points=points)
 
     @retry(wait=wait_exponential(multiplier=1, min=2, max=10), stop=stop_after_attempt(3))
@@ -492,7 +535,11 @@ class QdrantAdapter:
         both. Deleting first leaves the document *absent* if it dies,
         which a re-ingest fixes. Absence is recoverable; duplication
         is not.
+
+        A chunk with no embedding raises before the delete, so the
+        previous version is still there when the write is refused.
         """
+        _require_chunk_embeddings(chunks)
         self.delete_stale_chunks(doc_id, current_run_id)
         self.upsert(chunks, batch_size=batch_size)
 
@@ -753,15 +800,20 @@ class PgVectorAdapter:
                     type(exc).__name__, exc,
                 )
 
-    @retry(wait=wait_exponential(multiplier=1, min=2, max=10), stop=stop_after_attempt(3))
+    @retry(
+        wait=wait_exponential(multiplier=1, min=2, max=10),
+        stop=stop_after_attempt(3),
+        retry=retry_if_not_exception_type(ValueError),
+    )
     def upsert(self, chunks: List[ChunkRecord], batch_size: int = 100) -> None:
+        _require_chunk_embeddings(chunks)
         with self.pool.connection() as conn:
             _register_vector_fn()(conn)
             with conn.cursor() as cur:
                 for chunk in chunks:
                     cur.execute(
                         "INSERT INTO chunks (chunk_id, doc_id, ingest_run_id, embedding, payload) VALUES (%s, %s, %s, %s, %s) ON CONFLICT (chunk_id) DO UPDATE SET embedding = EXCLUDED.embedding, payload = EXCLUDED.payload;",
-                        (chunk.chunk_id, chunk.doc_id, chunk.ingest_run_id, chunk.embedding, chunk.model_dump_json(exclude={"embedding"}))
+                        (chunk.chunk_id, chunk.doc_id, chunk.ingest_run_id, _chunk_embedding(chunk), chunk.model_dump_json(exclude={"embedding"}))
                     )
 
     @retry(wait=wait_exponential(multiplier=1, min=2, max=10), stop=stop_after_attempt(3))
@@ -782,6 +834,7 @@ class PgVectorAdapter:
         either the old version or the new one — never a mix, and never
         two copies.
         """
+        _require_chunk_embeddings(chunks)
         with self.pool.connection() as conn:
             _register_vector_fn()(conn)
             with conn.transaction():
@@ -800,7 +853,7 @@ class PgVectorAdapter:
                                 chunk.chunk_id,
                                 chunk.doc_id,
                                 chunk.ingest_run_id,
-                                chunk.embedding,
+                                _chunk_embedding(chunk),
                                 chunk.model_dump_json(exclude={"embedding"}),
                             ),
                         )

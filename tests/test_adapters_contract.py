@@ -463,6 +463,125 @@ class TestSqliteAdapterContract:
         assert self._store(tmp_path).health() is True
 
 
+class TestMissingEmbeddingFailsLoudly:
+    """A chunk with no embedding was never embedded — a pipeline bug,
+    not data to store.
+
+    Qdrant's `PointStruct` rejects `vector=None` but accepts
+    `vector=[]`, so coercing `None → []` (done to satisfy mypy) made
+    the loudest backend silently write an empty vector; the SQLite
+    store silently skipped such chunks; pgvector failed only
+    downstream. All three backends now raise the same `ValueError`
+    before anything is written or deleted.
+    """
+
+    def _chunk(self, embedding):
+        from trovell.models import ChunkRecord, SourceMetadata
+
+        return ChunkRecord(
+            doc_id="doc1",
+            chunk_id="c-no-emb",
+            ingest_run_id="run1",
+            text="hello",
+            embedding=embedding,
+            element_type="paragraph",
+            source=SourceMetadata(
+                file_name="a.pdf", page_number=1, section_path=[]
+            ),
+            char_span=(0, 5),
+            content_hash="h",
+        )
+
+    @pytest.mark.parametrize("embedding", [None, []])
+    def test_qdrant_upsert_raises_and_writes_nothing(self, embedding):
+        with patch("trovell.adapters.QdrantClient") as mock_client_cls:
+            mock_client = MagicMock()
+            mock_client_cls.return_value = mock_client
+            from trovell.adapters import QdrantAdapter
+
+            adapter = QdrantAdapter(host="stub", port=6333)
+            with pytest.raises(ValueError, match="chunk has no embedding"):
+                adapter.upsert([self._chunk(embedding)])
+            mock_client.upsert.assert_not_called()
+
+    @pytest.mark.parametrize("embedding", [None, []])
+    def test_qdrant_replace_raises_before_deleting(self, embedding):
+        with patch("trovell.adapters.QdrantClient") as mock_client_cls:
+            mock_client = MagicMock()
+            mock_client_cls.return_value = mock_client
+            from trovell.adapters import QdrantAdapter
+
+            adapter = QdrantAdapter(host="stub", port=6333)
+            with pytest.raises(ValueError, match="chunk has no embedding"):
+                adapter.replace_chunks(
+                    "doc1", [self._chunk(embedding)], "run1"
+                )
+            mock_client.delete.assert_not_called()
+            mock_client.upsert.assert_not_called()
+
+    @pytest.mark.parametrize("embedding", [None, []])
+    def test_pgvector_upsert_raises_and_writes_nothing(self, embedding):
+        with patch("trovell.adapters.ConnectionPool") as mock_pool_cls:
+            mock_pool = MagicMock()
+            mock_pool_cls.return_value = mock_pool
+            from trovell.adapters import PgVectorAdapter
+
+            adapter = PgVectorAdapter(conn_info="postgres://stub")
+            with pytest.raises(ValueError, match="chunk has no embedding"):
+                adapter.upsert([self._chunk(embedding)])
+            mock_pool.connection.assert_not_called()
+
+    @pytest.mark.parametrize("embedding", [None, []])
+    def test_pgvector_replace_raises_before_deleting(self, embedding):
+        with patch("trovell.adapters.ConnectionPool") as mock_pool_cls:
+            mock_pool = MagicMock()
+            mock_pool_cls.return_value = mock_pool
+            from trovell.adapters import PgVectorAdapter
+
+            adapter = PgVectorAdapter(conn_info="postgres://stub")
+            with pytest.raises(ValueError, match="chunk has no embedding"):
+                adapter.replace_chunks(
+                    "doc1", [self._chunk(embedding)], "run1"
+                )
+            mock_pool.connection.assert_not_called()
+
+    @pytest.mark.parametrize("embedding", [None, []])
+    def test_sqlite_upsert_raises_and_writes_nothing(self, embedding, tmp_path):
+        from trovell.local_store import SqliteAdapter
+
+        store = SqliteAdapter(path=str(tmp_path / "trovell_local.db"))
+        store.ensure_collection("documents", 3)
+        with pytest.raises(ValueError, match="chunk has no embedding"):
+            store.upsert([self._chunk(embedding)])
+        assert store.search([0.0, 0.0, 0.0], top_k=5) == []
+
+    @pytest.mark.parametrize("embedding", [None, []])
+    def test_sqlite_replace_raises_and_keeps_previous_version(
+        self, embedding, tmp_path
+    ):
+        from trovell.local_store import SqliteAdapter
+
+        store = SqliteAdapter(path=str(tmp_path / "trovell_local.db"))
+        store.ensure_collection("documents", 3)
+        good = self._chunk([1.0, 0.0, 0.0])
+        good.chunk_id = "c-good"
+        store.upsert([good])
+        with pytest.raises(ValueError, match="chunk has no embedding"):
+            store.replace_chunks("doc1", [self._chunk(embedding)], "run2")
+        hits = store.search([1.0, 0.0, 0.0], top_k=5)
+        assert [hit["chunk_id"] for hit in hits] == ["c-good"]
+
+    def test_a_good_embedding_is_still_accepted_everywhere(self, tmp_path):
+        # The guard must not reject the normal, embedded path.
+        from trovell.local_store import SqliteAdapter
+
+        chunk = self._chunk([1.0, 0.0, 0.0])
+        store = SqliteAdapter(path=str(tmp_path / "trovell_local.db"))
+        store.ensure_collection("documents", 3)
+        store.upsert([chunk])
+        assert len(store.search([1.0, 0.0, 0.0], top_k=5)) == 1
+
+
 class TestLegacyRecordsNoSchemaVersionField:
     """A Qdrant point with no `schema_version` payload field (e.g.,
     ingested before the parent-child feature shipped) must not crash the

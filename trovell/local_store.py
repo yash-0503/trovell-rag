@@ -47,6 +47,25 @@ _SCHEMA_VERSION_EXPR = (
     "THEN CAST(json_extract(payload, '$.schema_version') AS INTEGER) END)"
 )
 
+
+def _chunk_embedding(chunk: Any) -> List[float]:
+    """The chunk's embedding, or a loud failure.
+
+    Mirrors `trovell.adapters._chunk_embedding`: a chunk reaching a
+    vector store must already have been embedded. This store used to
+    `continue` past a chunk with no embedding, silently dropping it
+    from the corpus while reporting the ingest as written — a
+    different silent outcome from Qdrant's empty vector and
+    pgvector's NULL. All three now raise the same `ValueError`.
+    """
+    embedding = getattr(chunk, "embedding", None)
+    if embedding is None or len(embedding) == 0:
+        raise ValueError(
+            "chunk has no embedding "
+            f"(chunk_id={getattr(chunk, 'chunk_id', None)!r})"
+        )
+    return list(embedding)
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
@@ -400,9 +419,7 @@ class SqliteAdapter:
         self._corpus_cache = None
         rows = []
         for chunk in chunks:
-            vector = list(getattr(chunk, "embedding", None) or [])
-            if not vector:
-                continue
+            vector = _chunk_embedding(chunk)
             self._check_dim(len(vector))
             rows.append(self._row(chunk, vector, struct))
         if not rows:
@@ -490,9 +507,9 @@ class SqliteAdapter:
         conn = self._connect()
         rows = []
         for chunk in chunks:
-            vector = list(getattr(chunk, "embedding", None) or [])
-            if not vector:
-                continue
+            # Raises on a missing embedding, before `_do` deletes the
+            # previous version — so a refused write leaves it in place.
+            vector = _chunk_embedding(chunk)
             self._check_dim(len(vector))
             rows.append(self._row(chunk, vector, struct))
 

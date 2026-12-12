@@ -190,13 +190,12 @@ def test_previews_run_on_a_pool_of_their_own(app_with_mocks, monkeypatch):
     A preview that occupied those workers would make a search queue
     behind it.
     """
-    from trovell.main import _get_preview_executor
-
     app, parser, _, _ = app_with_mocks
-    threads: list[str] = []
+    threads: list[tuple[str, bool]] = []
 
     def parse(*args, **kwargs):
-        threads.append(threading.current_thread().name)
+        current = threading.current_thread()
+        threads.append((current.name, current.daemon))
         return [ParsedElement(type="paragraph", text="A paragraph of text.", page=1)]
 
     parser.parse.side_effect = parse
@@ -210,11 +209,16 @@ def test_previews_run_on_a_pool_of_their_own(app_with_mocks, monkeypatch):
 
     assert res.status_code == 200, res.text
     assert threads, "the parse never ran"
-    assert all(name.startswith("preview") for name in threads), (
+    assert all(name.startswith("preview") for name, _ in threads), (
         f"the preview ran on the shared executor: {threads}"
     )
-    # And the pool it ran on is the dedicated one.
-    assert _get_preview_executor() is not None
+    # The worker is a daemon thread, not a ThreadPoolExecutor worker:
+    # an executor joins its workers at exit, so a wedged parse would
+    # hold the process open past shutdown. Admission (not a pool)
+    # bounds how many of these threads can exist.
+    assert all(daemon for _, daemon in threads), (
+        f"the preview worker is not a daemon thread: {threads}"
+    )
 
 
 def test_the_preview_pool_is_bounded(app_with_mocks, monkeypatch):
@@ -226,9 +230,9 @@ def test_the_preview_pool_is_bounded(app_with_mocks, monkeypatch):
     monkeypatch.setenv("PREVIEW_CONCURRENCY", "2")
     import trovell.main as main_module
 
-    # Rebuild the pool at the new size.
+    # Admission reads PREVIEW_CONCURRENCY at request time, so shrinking
+    # it shrinks how many preview threads may exist at once.
     monkeypatch.setattr(main_module, "PREVIEW_CONCURRENCY", 2)
-    main_module._preview_executor = None
 
     app, parser, _, _ = app_with_mocks
     running = 0

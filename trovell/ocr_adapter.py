@@ -35,7 +35,8 @@ import io
 import logging
 import os
 import threading
-from typing import Optional, Tuple
+import time
+from typing import Any, Optional, Tuple
 
 log = logging.getLogger("ingest.ocr")
 
@@ -87,6 +88,11 @@ class OcrFailureCounter:
             return
         self._local.failures = self.failures + 1
         self._local.last_error = reason
+
+    def transcribe(self, image_bytes: bytes, lang: Optional[str] = None) -> str:
+        """Extract text from one image. Each concrete adapter implements
+        this; the base class only carries the failure accounting."""
+        raise NotImplementedError
 
     def transcribe_for_fallback(self, image_bytes: bytes) -> str:
         """Retry OCR without counting the same page as a second failure."""
@@ -223,7 +229,23 @@ class RapidOCRAdapter(OcrFailureCounter):
     #: Languages the bundled PP-OCRv4 recognition model covers.
     SUPPORTED_LANGS = frozenset({"eng", "en", "chi", "ch", "zh", "zho"})
 
-    def __init__(self, lang: str = "eng", timeout: float = 30.0):
+    #: Default bound on concurrent engine threads (see `transcribe`).
+    #: Two workers: the call in flight, plus one spare so a single
+    #: wedged page does not wedge the rest of the document. Never
+    #: more than this many engine threads exist per adapter, however
+    #: many pages time out.
+    DEFAULT_MAX_WORKERS = 2
+
+    # Guards lazy semaphore creation for adapters built without
+    # `__init__` (the test suite swaps `_engine` on a bare instance).
+    _slots_init_lock = threading.Lock()
+
+    def __init__(
+        self,
+        lang: str = "eng",
+        timeout: float = 30.0,
+        max_workers: Optional[int] = None,
+    ):
         super().__init__()
         try:
             from rapidocr_onnxruntime import RapidOCR
@@ -269,7 +291,70 @@ class RapidOCRAdapter(OcrFailureCounter):
 
         self.lang = lang
         self.timeout = timeout
-        log.info("RapidOCRAdapter ready (lang=%s)", lang)
+        self._max_workers = self._resolve_max_workers(max_workers)
+        self._worker_slots: Optional[threading.BoundedSemaphore] = (
+            threading.BoundedSemaphore(self._max_workers)
+        )
+        log.info(
+            "RapidOCRAdapter ready (lang=%s, max_workers=%d)",
+            lang, self._max_workers,
+        )
+
+    @classmethod
+    def _resolve_max_workers(cls, configured: Optional[int]) -> int:
+        """Worker bound: explicit argument, else
+        `TROVELL_OCR_MAX_WORKERS`, else `DEFAULT_MAX_WORKERS`.
+        Always at least 1."""
+        if configured is not None:
+            return max(1, int(configured))
+        try:
+            return max(
+                1,
+                int(os.environ.get(
+                    "TROVELL_OCR_MAX_WORKERS", str(cls.DEFAULT_MAX_WORKERS)
+                )),
+            )
+        except ValueError:
+            return cls.DEFAULT_MAX_WORKERS
+
+    def _get_worker_slots(self) -> threading.BoundedSemaphore:
+        """The adapter's bounded-semaphore slot gate.
+
+        Created in `__init__`; created lazily here for instances that
+        bypass it (tests). A slot is held from thread start until the
+        engine call actually returns (not until the caller times
+        out), and a caller that cannot get a slot within its timeout
+        is turned away without starting a thread. That is what bounds
+        the live thread count when page after page times out: a
+        caller that cannot get a slot spawns nothing, so no thread
+        (and no retained image bytes) queue behind the wedged calls.
+        """
+        slots = getattr(self, "_worker_slots", None)
+        if slots is not None:
+            return slots
+        with type(self)._slots_init_lock:
+            slots = getattr(self, "_worker_slots", None)
+            if slots is None:
+                workers = self._resolve_max_workers(
+                    getattr(self, "_max_workers", None)
+                )
+                self._max_workers = workers
+                slots = threading.BoundedSemaphore(workers)
+                self._worker_slots = slots
+            return slots
+
+    def close(self) -> None:
+        """Drop the slot gate without waiting for wedged calls.
+
+        ONNX inference cannot be interrupted, so there is nothing to
+        stop: still-running daemon workers keep their (now unreferenced)
+        semaphore, release it when the engine eventually returns, and
+        exit on their own — and, being daemons, they never hold the
+        process open. Idempotent; a later `transcribe` builds a fresh
+        semaphore.
+        """
+        with type(self)._slots_init_lock:
+            self._worker_slots = None
 
     def transcribe(self, image_bytes: bytes, lang: Optional[str] = None) -> str:
         """Extract text via PP-OCRv4. Never throws — returns a string.
@@ -277,9 +362,112 @@ class RapidOCRAdapter(OcrFailureCounter):
         The engine returns one entry per detected text line
         ([box, text, score]); the lines are joined with newlines in
         reading order.
+
+        The call is bounded by ``self.timeout``, matching the Tesseract
+        path (which passes its timeout to pytesseract). ONNX inference
+        cannot be interrupted, so the engine runs on a daemon worker
+        thread and the caller stops waiting once the timeout passes:
+        a pathological image returns "" as a recorded OCR failure
+        instead of hanging the calling thread indefinitely.
+
+        The bounded semaphore is what bounds the damage a timeout
+        cannot undo. The wedged engine call keeps running on its
+        worker (nothing can stop it), so spawning a fresh thread per
+        page without a gate — the obvious implementation — leaves one
+        live, CPU-burning thread holding an ONNX session per timed-out
+        page: 300 timed-out pages, 300 threads, and a 10,000-page scan
+        could pile up thousands. Here a thread is started only after
+        acquiring one of `_max_workers` slots (see
+        `_get_worker_slots`), held until the engine actually returns,
+        so the live thread count is capped no matter how many pages
+        time out. The price is that once every slot is held by a
+        wedged call, further pages fail as timeouts until one returns
+        — bounded, rather than ever more threads. A timeout of None
+        waits indefinitely.
+
+        The worker is a plain daemon thread, deliberately not a
+        `ThreadPoolExecutor` worker: an executor joins its workers
+        from an atexit hook, and a wedged ONNX call would make that
+        join hang forever, holding the process (and a `docker stop`)
+        open until SIGKILL. A daemon thread the interpreter simply
+        abandons at shutdown, so a wedged call can never block exit.
+
+        Failures are recorded here, on the calling thread, never on
+        the worker: the failure counter is thread-local (per
+        document), and `transcribe_for_fallback`'s suppression is
+        set on this thread.
         """
+        timeout = getattr(self, "timeout", 30.0)
+
+        def _remaining(started: float) -> Optional[float]:
+            if timeout is None:
+                return None
+            return max(0.0, timeout - (time.monotonic() - started))
+
+        def _timed_out() -> str:
+            reason = f"TimeoutError: RapidOCR timed out after {timeout}s"
+            self._record_failure(reason)
+            log.warning("RapidOCR transcription failed (%s)", reason)
+            return ""
+
         try:
-            result, _elapse = self._engine(image_bytes)
+            engine = self._engine
+        except Exception as exc:
+            self._record_failure(f"{type(exc).__name__}: {exc}")
+            log.warning("RapidOCR transcription failed (%s: %s)", type(exc).__name__, exc)
+            return ""
+
+        slots = self._get_worker_slots()
+        started = time.monotonic()
+        if not slots.acquire(blocking=True, timeout=_remaining(started)):
+            # Every slot is still held by a call that already timed
+            # out; no thread is started, so nothing queues behind them.
+            return _timed_out()
+
+        outcome: dict[str, Any] = {}
+        done = threading.Event()
+
+        def _run() -> None:
+            try:
+                outcome["value"] = engine(image_bytes)
+            except Exception as exc:  # recorded on the calling thread below
+                outcome["error"] = exc
+            finally:
+                # Signal first, then release: the slot is freed when
+                # the engine actually returns, which may be long after
+                # the caller timed out and moved on.
+                done.set()
+                slots.release()
+
+        worker = threading.Thread(
+            target=_run, name="rapidocr-transcribe", daemon=True
+        )
+        try:
+            worker.start()
+        except Exception as exc:
+            # The thread never ran, so its `finally` never will:
+            # release the slot here or it would leak permanently.
+            done.set()
+            slots.release()
+            self._record_failure(f"{type(exc).__name__}: {exc}")
+            log.warning("RapidOCR transcription failed (%s: %s)", type(exc).__name__, exc)
+            return ""
+
+        worker.join(_remaining(started))
+        if worker.is_alive():
+            # Timed out: the daemon worker keeps its slot until the
+            # engine returns on its own, then releases it.
+            return _timed_out()
+        done.wait()
+        if "error" in outcome:
+            error: BaseException = outcome["error"]
+            self._record_failure(f"{type(error).__name__}: {error}")
+            log.warning("RapidOCR transcription failed (%s: %s)", type(error).__name__, error)
+            return ""
+        value: Any = outcome.get("value")
+
+        try:
+            result, _elapse = value
         except Exception as exc:
             self._record_failure(f"{type(exc).__name__}: {exc}")
             log.warning("RapidOCR transcription failed (%s: %s)", type(exc).__name__, exc)
