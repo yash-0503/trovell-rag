@@ -104,6 +104,64 @@ def test_a_rapidocr_engine_error_is_still_recorded_as_a_failure():
     assert "fell over" in adapter.last_error
 
 
+def _rapidocr_thread_idents():
+    return {
+        t.ident for t in threading.enumerate()
+        if t.name.startswith("rapidocr")
+    }
+
+
+def test_repeated_timeouts_do_not_leak_a_thread_per_page():
+    """ONNX inference cannot be interrupted, so a timed-out call keeps
+    burning CPU on its worker until it returns on its own. Spawning a
+    thread per page therefore leaks one thread (and one ONNX session)
+    per timed-out page — measured at 300 threads for 300 pages. The
+    bounded, reused pool caps the thread count instead: every page
+    still times out and is recorded, but no new threads appear."""
+    release = threading.Event()
+    adapter = _adapter(_hanging_engine(release), timeout=0.05)
+    before = _rapidocr_thread_idents()
+    try:
+        for _ in range(20):
+            assert adapter.transcribe(b"not really an image") == ""
+        pool = adapter._executor
+    finally:
+        release.set()
+
+    new_threads = _rapidocr_thread_idents() - before
+    try:
+        assert adapter.failures == 20
+        assert "timed out" in adapter.last_error.lower()
+        assert len(new_threads) <= adapter._max_workers
+        # The pool is built once and reused across calls, not per page.
+        assert pool is not None
+        assert adapter._executor is pool
+    finally:
+        adapter.close()
+
+
+def test_a_page_succeeds_again_once_wedged_calls_return():
+    """Slots are held until the wedged engine call actually returns,
+    then released — so once the stuck pages drain, OCR works again
+    rather than the pool staying wedged for the process's lifetime."""
+    release = threading.Event()
+    adapter = _adapter(_hanging_engine(release), timeout=0.1)
+    try:
+        # Fill every worker with a call that times out.
+        assert adapter.transcribe(b"one") == ""
+        assert adapter.transcribe(b"two") == ""
+        # No slot free: this page times out waiting, submitting nothing.
+        assert adapter.transcribe(b"three") == ""
+
+        release.set()
+        adapter._engine = lambda _bytes: ([[None, "hello", 0.9]], 0.1)
+        adapter.timeout = 5.0
+        assert adapter.transcribe(b"four") == "hello"
+    finally:
+        release.set()
+        adapter.close()
+
+
 def test_a_fallback_timeout_is_not_double_counted():
     """`transcribe_for_fallback` suppresses failure recording for its
     retry; that suppression is thread-local, so it must still apply when
