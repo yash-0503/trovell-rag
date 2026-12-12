@@ -9,7 +9,6 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
@@ -146,8 +145,6 @@ if INGEST_TIMEOUT_SECONDS <= 0:
 # the damage: previews can only ever occupy that many threads, and
 # the rest of the server's thread pool is untouched.
 PREVIEW_CONCURRENCY = max(1, env_int("PREVIEW_CONCURRENCY"))
-_preview_executor: Optional[ThreadPoolExecutor] = None
-_preview_executor_lock = threading.Lock()
 _preview_admission_lock = threading.Lock()
 _admitted_previews = 0
 
@@ -168,33 +165,38 @@ def _release_preview_slot() -> None:
         _admitted_previews -= 1
 
 
-def _get_preview_executor() -> ThreadPoolExecutor:
-    """The thread pool /preview's blocking work runs on.
-
-    Built on first use and torn down with the app, so a reload starts
-    with a clean pool rather than a shut-down one.
-    """
-    global _preview_executor
-    with _preview_executor_lock:
-        if _preview_executor is None:
-            _preview_executor = ThreadPoolExecutor(
-                max_workers=PREVIEW_CONCURRENCY,
-                thread_name_prefix="preview",
-            )
-        return _preview_executor
-
-
 async def _run_in_preview_pool(func, *args, **kwargs):
-    """Run a blocking call on the preview executor.
+    """Run a blocking call on a daemon thread (no ThreadPoolExecutor).
 
-    `asyncio.to_thread` also copies the caller's context into the
-    worker thread, so the parse sees the same context the handler
-    does — `run_in_executor` does not do that on its own.
+    The bounded-semaphore design from _try_admit_preview / _release_preview_slot
+    caps concurrency. The worker thread is a daemon, so a wedged call cannot
+    block interpreter shutdown or docker stop grace periods.
     """
     loop = asyncio.get_running_loop()
     ctx = contextvars.copy_context()
-    call = functools.partial(ctx.run, func, *args, **kwargs)
-    return await loop.run_in_executor(_get_preview_executor(), call)
+    call_ctx = functools.partial(ctx.run, func, *args, **kwargs)
+
+    # Result holders for thread-to-asyncio communication
+    result_holder: dict[str, Any] = {"value": None, "error": None}
+    done = asyncio.Event()
+
+    def _run_in_thread() -> None:
+        try:
+            result_holder["value"] = call_ctx()
+        except Exception as e:
+            result_holder["error"] = e
+        finally:
+            loop.call_soon_threadsafe(done.set)
+
+    worker = threading.Thread(target=_run_in_thread, name="preview", daemon=True)
+    worker.start()
+
+    await asyncio.wait_for(done.wait(), timeout=60.0)
+
+    if result_holder["error"]:
+        raise result_holder["error"]
+
+    return result_holder["value"]
 
 
 async def _run_in_ingest_thread(func, *args, **kwargs):

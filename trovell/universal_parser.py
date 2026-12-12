@@ -51,7 +51,6 @@ rest of the pipeline is unaffected.
 
 from __future__ import annotations
 
-import concurrent.futures
 import hashlib
 import io
 import json
@@ -1738,43 +1737,70 @@ class UniversalParser:
             self._resolve_pending_vision()
 
     def _resolve_pending_vision(self) -> None:
-        """Runs all queued vision calls concurrently (bounded thread pool)
-        instead of blocking the page loop on each one serially — the main
-        fix for slow/crashing runs on image-heavy documents."""
+        """Runs all queued vision calls concurrently (bounded by semaphore)
+        using daemon threads instead of ThreadPoolExecutor, so a wedged call
+        cannot block interpreter shutdown."""
         pending = self._parse_state()["pending"]
         if not pending:
             return
 
-        def _call(item):
-            (element, vision_bytes, mime, context, digest,
-             truncate_summary, max_tokens, ocr_text) = item
-            try:
-                caption = self._describe_with_retry(
-                    vision_bytes, mime, context, max_tokens,
-                )
-            except Exception as e:
-                log.warning("Vision caption failed (%s: %s)", type(e).__name__, e)
-                # The image comes back with the failure so the OCR
-                # fallback can recover the content. H2 — it is the
-                # downscaled image, not the full-resolution original:
-                # the original is not kept any more.
-                return element, digest, None, vision_bytes, ocr_text
-            if truncate_summary:
-                caption = self._truncate_caption(caption)
-            return element, digest, caption, None, ""
+        concurrency = self.vision_concurrency
+        semaphore = threading.BoundedSemaphore(concurrency)
+        results: list[Optional[tuple]] = [None] * len(pending)
+        lock = threading.Lock()
+        threads: list[threading.Thread] = []
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=self.vision_concurrency) as pool:
-            for element, digest, caption, failed_bytes, ocr_text in pool.map(_call, pending):
-                if caption is None:
-                    # A failed vision call must not lose the content.
-                    # OCR reads the same page exactly, and costs a
-                    # fraction of a vision call.
-                    if not self._ocr_fallback(element, failed_bytes, ocr_text):
-                        element.text = ""      # dropped in parse(); never cached
-                        element.skipped_reason = "vision_call_failed"
-                    continue
-                element.text = caption
-                self._vision_cache[digest] = caption
+        def _call_item(idx: int, item: tuple) -> None:
+            try:
+                if not semaphore.acquire(blocking=True):
+                    with lock:
+                        results[idx] = (item[0], item[1], None, None, "")
+                    return
+                try:
+                    element, vision_bytes, mime, context, digest = (
+                        item[0], item[1], item[2], item[3], item[4]
+                    )
+                    truncate_summary = item[5]
+                    max_tokens = item[6]
+                    ocr_text = item[7]
+                    caption = self._describe_with_retry(
+                        vision_bytes, mime, context, max_tokens,
+                    )
+                    if truncate_summary:
+                        caption = self._truncate_caption(caption)
+                    with lock:
+                        results[idx] = (element, digest, caption, None, "")
+                except Exception as e:
+                    log.warning(
+                        "Vision call failed (%s: %s)", type(e).__name__, e,
+                    )
+                    with lock:
+                        results[idx] = (item[0], item[1], None, None, "")
+            finally:
+                semaphore.release()
+
+        for idx, item in enumerate(pending):
+            t = threading.Thread(
+                target=_call_item, args=(idx, item), daemon=True,
+                name="vision-transcribe",
+            )
+            t.start()
+            threads.append(t)
+
+        for t in threads:
+            t.join()
+
+        for idx, (element, digest, caption, failed_bytes, ocr_text) in enumerate(results):
+            if caption is None:
+                # A failed vision call must not lose the content.
+                # OCR reads the same page exactly, and costs a
+                # fraction of a vision call.
+                if not self._ocr_fallback(element, failed_bytes, ocr_text):
+                    element.text = ""      # dropped in parse(); never cached
+                    element.skipped_reason = "vision_call_failed"
+                continue
+            element.text = caption
+            self._vision_cache[digest] = caption
 
         state = self._parse_state()
         freed = state["pending_bytes"]
