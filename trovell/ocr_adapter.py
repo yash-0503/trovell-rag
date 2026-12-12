@@ -35,7 +35,7 @@ import io
 import logging
 import os
 import threading
-from typing import Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 log = logging.getLogger("ingest.ocr")
 
@@ -277,13 +277,60 @@ class RapidOCRAdapter(OcrFailureCounter):
         The engine returns one entry per detected text line
         ([box, text, score]); the lines are joined with newlines in
         reading order.
+
+        The call is bounded by ``self.timeout``, like the Tesseract
+        path. An ONNX inference cannot be interrupted, so the engine
+        runs on a worker thread and the caller stops waiting once the
+        timeout passes: a pathological image returns "" as a recorded
+        OCR failure instead of hanging the calling thread for ever.
+
+        The worker is a plain daemon thread, deliberately not a
+        ``ThreadPoolExecutor`` worker. An executor joins its workers
+        from an atexit hook, so one wedged inference would hold the
+        process open at shutdown — and through a ``docker stop``'s
+        grace period — until it was SIGKILLed. A daemon thread is
+        abandoned at exit instead.
         """
-        try:
-            result, _elapse = self._engine(image_bytes)
-        except Exception as exc:
+        timeout = self.timeout
+        outcome: Dict[str, Any] = {}
+
+        def _run() -> None:
+            try:
+                # The unpacking is inside the try, as it always was: an
+                # engine that returns something other than a 2-tuple is
+                # a failure to record, not an exception to raise.
+                result, _elapse = self._engine(image_bytes)
+                outcome["value"] = result
+            except Exception as exc:  # recorded on the calling thread below
+                outcome["error"] = exc
+
+        worker = threading.Thread(
+            target=_run, name="rapidocr-transcribe", daemon=True,
+        )
+        worker.start()
+        worker.join(timeout)
+
+        if worker.is_alive():
+            # The inference is still running and cannot be stopped. The
+            # caller gives up on it; the thread is a daemon, so it is
+            # abandoned rather than joined at shutdown.
+            reason = f"TimeoutError: RapidOCR timed out after {timeout}s"
+            self._record_failure(reason)
+            log.warning("RapidOCR transcription failed (%s)", reason)
+            return ""
+        if "error" in outcome:
+            exc = outcome["error"]
             self._record_failure(f"{type(exc).__name__}: {exc}")
             log.warning("RapidOCR transcription failed (%s: %s)", type(exc).__name__, exc)
             return ""
+        if "value" not in outcome:
+            # The worker died without recording an outcome — it was
+            # killed, not the engine that failed. Still a failure, and
+            # still a string back.
+            self._record_failure("the OCR engine thread died without a result")
+            log.warning("RapidOCR transcription failed (the worker thread died)")
+            return ""
+        result = outcome["value"]
         if not result:
             self._record_failure("the page came back empty")
             return ""
