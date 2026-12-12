@@ -64,12 +64,17 @@ services:
     healthcheck:
       test:
         - CMD
-        - /bin/sh
-        - -c
+        - perl
+        - -MIO::Socket::INET
+        - -e
         - >-
-          exec 3<>/dev/tcp/127.0.0.1/6333
-          && echo -e "GET /healthz HTTP/1.0\r\n\r\n" >&3
-          && grep -q "200 OK" <&3
+          my $$socket = IO::Socket::INET->new(
+          PeerAddr => "127.0.0.1", PeerPort => 6333, Proto => "tcp", Timeout => 3
+          ) or exit 1;
+          $$socket->autoflush(1);
+          print $$socket "GET /healthz HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+          my $$status = <$$socket>;
+          exit(defined($$status) && $$status =~ /HTTP\/1\.[01] 200 / ? 0 : 1)
       interval: 10s
       timeout: 5s
       retries: 5
