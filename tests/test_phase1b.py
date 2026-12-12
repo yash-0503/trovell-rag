@@ -219,6 +219,57 @@ def test_xlsx_hidden_sheet_skipped():
     assert "Hidden" not in headings
 
 
+def test_xlsx_get_column_letter_not_called_per_cell_and_hidden_column_detected(monkeypatch):
+    """Issue #101: ``get_column_letter`` must not run once per cell.
+
+    The hidden-column check should use column indices precomputed once
+    per sheet (so ``get_column_letter`` is called at most once per
+    sheet, and in fact need not be called at all), while still dropping
+    hidden columns from the emitted table.
+    """
+    import openpyxl
+    from openpyxl.utils import get_column_letter as _real_get_column_letter
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Data"
+    ws.append(["keep-a", "secret-b", "keep-c", "keep-d"])
+    for i in range(20):
+        ws.append([f"a{i}", f"secret-{i}", f"c{i}", f"d{i}"])
+    ws.column_dimensions["B"].hidden = True
+    out = io.BytesIO()
+    wb.save(out)
+
+    calls: list[int] = []
+
+    def counting_get_column_letter(col_idx, *args, **kwargs):
+        calls.append(col_idx)
+        return _real_get_column_letter(col_idx, *args, **kwargs)
+
+    parser = UniversalParser()
+    monkeypatch.setattr(
+        "openpyxl.utils.get_column_letter", counting_get_column_letter
+    )
+    elements = parser.parse(
+        out.getvalue(), "d.xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+    # At most once per sheet (one visible sheet here), not once per cell
+    # (21 rows x 4 cols = 84 cells on the old code).
+    assert len(calls) <= 1
+
+    texts = " ".join(e.text for e in elements)
+    # Hidden column B is still detected and dropped.
+    assert "secret-b" not in texts
+    assert "secret-0" not in texts
+    # Visible columns survive.
+    assert "keep-a" in texts
+    assert "keep-c" in texts
+    assert "a0" in texts
+    assert "c0" in texts
+
+
 def test_html_strips_nav_footer_aside():
     html = b"""
     <html><body>

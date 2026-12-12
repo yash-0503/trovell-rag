@@ -108,6 +108,18 @@ def test_both_services_mount_the_shared_volume():
     )
 
 
+def test_qdrant_healthcheck_uses_perl_without_dev_tcp():
+    text = _COMPOSE.read_text()
+    match = re.search(r"(?ms)^  qdrant:\n(.*?)(?=^  \w+:|\Z)", text)
+    assert match, "the Qdrant service is missing from compose"
+    healthcheck = match.group(1)
+    assert "- perl\n" in healthcheck, "the Qdrant healthcheck does not run Perl directly"
+    assert "$$socket" in healthcheck and "$$status" in healthcheck, (
+        "Perl variables must be escaped from Compose interpolation"
+    )
+    assert "/dev/tcp" not in healthcheck, "the Qdrant healthcheck relies on Bash /dev/tcp"
+
+
 # ---------------------------------------------------------------------------
 # The behaviour the configuration buys
 # ---------------------------------------------------------------------------
