@@ -88,6 +88,11 @@ class OcrFailureCounter:
         self._local.failures = self.failures + 1
         self._local.last_error = reason
 
+    def transcribe(self, image_bytes: bytes, lang: Optional[str] = None) -> str:
+        """Extract text from one image. Each concrete adapter implements
+        this; the base class only carries the failure accounting."""
+        raise NotImplementedError
+
     def transcribe_for_fallback(self, image_bytes: bytes) -> str:
         """Retry OCR without counting the same page as a second failure."""
         was_suppressed = getattr(self._local, "suppress_failures", False)

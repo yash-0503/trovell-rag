@@ -10,7 +10,7 @@ obvious, the error says it.
 """
 from __future__ import annotations
 
-from typing import Dict, Iterable
+from typing import Dict, Iterable, Optional
 
 __all__ = ["TrovellSetupError", "NoReadableContentError"]
 
@@ -22,10 +22,21 @@ class TrovellSetupError(Exception):
     alternative that needs nothing.
     """
 
-    def __init__(self, message: str, hints: Iterable[str] = ()) -> None:
+    def __init__(
+        self,
+        message: str,
+        hints: Iterable[str] = (),
+        actual_dim: Optional[int] = None,
+        expected_dim: Optional[int] = None,
+    ) -> None:
         super().__init__(message)
         self.message = message
         self.hints = tuple(h for h in hints if h)
+        # Embedding-dimension mismatch details, when this error reports
+        # one. Declared here (rather than attached by the raiser) so
+        # handlers can read them without getattr probes.
+        self.actual_dim = actual_dim
+        self.expected_dim = expected_dim
 
     def __str__(self) -> str:
         return self.message

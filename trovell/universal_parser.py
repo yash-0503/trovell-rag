@@ -62,7 +62,7 @@ import threading
 import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from typing import Optional, Protocol
+from typing import Any, Optional, Protocol, TypeGuard, cast
 
 from .config import env_float, env_int
 from .pdf_backend import FLAG_BOLD, page_is_renderable
@@ -148,6 +148,7 @@ class OcrAdapterProtocol(Protocol):
     so vision and OCR can be configured independently — most users will
     have one or the other, not both."""
     def transcribe(self, image_bytes: bytes, lang: Optional[str] = None) -> str: ...
+    def transcribe_for_fallback(self, image_bytes: bytes) -> str: ...
     def health(self) -> bool: ...
 
 
@@ -273,26 +274,25 @@ VISION_RETRY_MAX_DELAY = 30.0
 
 def _is_transient_vision_error(exc: BaseException) -> bool:
     try:
-        import httpx
+        import httpx as httpx_mod
     except ImportError:  # pragma: no cover - httpx is a hard dependency
-        httpx = None
+        return False
 
-    if httpx is not None:
-        # A timeout is the model being slow or busy.
-        if isinstance(exc, httpx.TimeoutException):
-            return True
-        # ConnectError and ReadError are both NetworkError subclasses:
-        # the server was not there, or the connection dropped.
-        if isinstance(exc, httpx.NetworkError):
-            return True
-        # A protocol error means the connection was cut mid-response.
-        if isinstance(exc, httpx.ProtocolError):
-            return True
-        # The server answered with a status. 5xx and 429 are its fault
-        # or its load; the other 4xx are ours.
-        if isinstance(exc, httpx.HTTPStatusError):
-            status = exc.response.status_code
-            return status == 429 or status >= 500
+    # A timeout is the model being slow or busy.
+    if isinstance(exc, httpx_mod.TimeoutException):
+        return True
+    # ConnectError and ReadError are both NetworkError subclasses:
+    # the server was not there, or the connection dropped.
+    if isinstance(exc, httpx_mod.NetworkError):
+        return True
+    # A protocol error means the connection was cut mid-response.
+    if isinstance(exc, httpx_mod.ProtocolError):
+        return True
+    # The server answered with a status. 5xx and 429 are its fault
+    # or its load; the other 4xx are ours.
+    if isinstance(exc, httpx_mod.HTTPStatusError):
+        status = exc.response.status_code
+        return status == 429 or status >= 500
 
     return False
 
@@ -787,12 +787,12 @@ class UniversalParser:
         return None
 
     @staticmethod
-    def _ocr_text_is_usable(text: str) -> bool:
+    def _ocr_text_is_usable(text: Optional[str]) -> TypeGuard[str]:
         t = "".join((text or "").split())
         return len(t) >= 30 and sum(c.isalnum() for c in t) / len(t) >= 0.6
 
     @staticmethod
-    def _ocr_page_is_usable(text: str) -> bool:
+    def _ocr_page_is_usable(text: Optional[str]) -> TypeGuard[str]:
         t = "".join((text or "").split())
         return (
             len(t) >= SCANNED_PAGE_MIN_OCR_CHARS
@@ -820,7 +820,7 @@ class UniversalParser:
         # works and only genuine tables (smaller bbox, multi-column rows)
         # survive.
         table_bboxes = []
-        table_items: list[tuple[str, object, tuple]] = []
+        table_items: list[tuple[str, ParsedElement, tuple]] = []
         for tab in tables:
             try:
                 if self._is_phantom_table(tab, page_rect):
@@ -904,15 +904,19 @@ class UniversalParser:
                 element.skipped_reason = "no_vision_or_ocr_adapter"
             return carry_paragraph
 
-        ordered_items = self._order_items_reading_order(candidate_items + table_items, page_rect.width)
+        combined_items: list[tuple[str, object, tuple]] = []
+        combined_items.extend(candidate_items)
+        combined_items.extend(table_items)
+        ordered_items = self._order_items_reading_order(combined_items, page_rect.width)
 
         for kind, payload, bbox in ordered_items:
             if kind == "table":
                 carry_paragraph = self._flush_carry(raw_elements, carry_paragraph)
-                raw_elements.append(payload)
+                if isinstance(payload, ParsedElement):
+                    raw_elements.append(payload)
                 continue
 
-            block = payload
+            block = cast(Any, payload)
             block_lines_data = []
             for line in block.lines:
                 line_spans = line.spans
@@ -920,7 +924,7 @@ class UniversalParser:
                 clean_line = _clean_glyph_noise(line_str)
                 if not clean_line:
                     continue
-                sizes = Counter()
+                sizes: Counter[float] = Counter()
                 for s in line_spans:
                     sizes[round(s.size, 1)] += len(s.text.strip())
 
@@ -1629,7 +1633,7 @@ class UniversalParser:
             if longest > MAX_VISION_IMAGE_DIMENSION:
                 scale = MAX_VISION_IMAGE_DIMENSION / longest
                 new_size = (max(1, int(img.width * scale)), max(1, int(img.height * scale)))
-                img = img.resize(new_size, Image.LANCZOS)
+                img = img.resize(new_size, Image.Resampling.LANCZOS)
             out = io.BytesIO()
             img.save(out, format="JPEG", quality=VISION_JPEG_QUALITY)
             return out.getvalue(), "image/jpeg"
@@ -1836,11 +1840,14 @@ class UniversalParser:
                              max_tokens: Optional[int]) -> str:
         attempts = max(1, env_int("VISION_MAX_RETRIES", 2) + 1)
         base_delay = max(0.0, env_float("VISION_RETRY_BASE_DELAY", 1.0))
+        vision = self.vision
+        if vision is None:
+            raise RuntimeError("no vision adapter configured")
 
         last_exc: Optional[BaseException] = None
         for attempt in range(1, attempts + 1):
             try:
-                caption = self.vision.describe_image(
+                caption = vision.describe_image(
                     img_bytes, mime, context, max_tokens=max_tokens,
                 )
                 log.info("Vision caption succeeded on attempt %d/%d", attempt, attempts)
@@ -1861,7 +1868,9 @@ class UniversalParser:
 
         # Unreachable: the loop either returns or raises. The re-raise
         # keeps the original error rather than a bare "gave up".
-        raise last_exc  # pragma: no cover
+        if last_exc is not None:
+            raise last_exc  # pragma: no cover
+        raise RuntimeError("vision retry loop exited without a result")  # pragma: no cover
 
     @staticmethod
     def _truncate_caption(text: str, max_sentences: int = CAPTION_MAX_SENTENCES) -> str:
@@ -1938,10 +1947,12 @@ class UniversalParser:
             footnotes_part = doc_file.part.part_related_by(
                 "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes"
             )
-            for fn in footnotes_part.element.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}footnote"):
-                fn_id = fn.get("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}id")
-                if fn_id is not None:
-                    footnote_ids.add(fn_id)
+            footnotes_element = getattr(footnotes_part, "element", None)
+            if footnotes_element is not None:
+                for fn in footnotes_element.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}footnote"):
+                    fn_id = fn.get("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}id")
+                    if fn_id is not None:
+                        footnote_ids.add(fn_id)
         except Exception:
             pass  # no footnotes part — fine
 
@@ -1961,7 +1972,8 @@ class UniversalParser:
                 page_breaks = 0
 
             if txt:
-                style = para.style.name or ""
+                para_style = para.style
+                style = (para_style.name if para_style is not None else None) or ""
                 if style.startswith("Heading"):
                     try:
                         level = int(style.replace("Heading", "").strip() or 1)
@@ -2261,8 +2273,13 @@ class UniversalParser:
         import base64 as _b64
         import re as _re
         for img in root.find_all("img"):
-            src = img.get("src", "").strip()
-            alt = img.get("alt", "").strip() or img.get("title", "").strip()
+            src_attr = img.get("src", "")
+            src = src_attr.strip() if isinstance(src_attr, str) else ""
+            alt_attr = img.get("alt", "")
+            title_attr = img.get("title", "")
+            alt = (alt_attr.strip() if isinstance(alt_attr, str) else "") or (
+                title_attr.strip() if isinstance(title_attr, str) else ""
+            )
             if not src:
                 continue
             mime = "image/png"
@@ -2680,10 +2697,11 @@ class UniversalParser:
                 id_to_href[item_id] = href
 
         # Spine itemref ids give reading order.
-        spine_ids = [
-            ir.get("idref") for ir in opf_root.findall(".//opf:spine/opf:itemref", opf_ns)
-            if ir.get("idref")
-        ]
+        spine_ids: list[str] = []
+        for ir in opf_root.findall(".//opf:spine/opf:itemref", opf_ns):
+            idref = ir.get("idref")
+            if idref:
+                spine_ids.append(idref)
 
         opf_dir = opf_path.rsplit("/", 1)[0] if "/" in opf_path else ""
 

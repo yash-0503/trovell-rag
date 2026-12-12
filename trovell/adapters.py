@@ -340,9 +340,9 @@ class OpenAICompatibleEmbedder:
                     "The vector store's collection may have to be re-created "
                     "at the new dimension",
                 ),
+                actual_dim=actual,
+                expected_dim=expected,
             )
-            error.actual_dim = actual
-            error.expected_dim = expected
             raise error
 
     @property
@@ -458,7 +458,7 @@ class QdrantAdapter:
 
         for i in range(0, len(chunks), batch_size):
             batch = chunks[i:i+batch_size]
-            points = [PointStruct(id=c.chunk_id, vector=c.embedding, payload=c.model_dump(exclude={"embedding"})) for c in batch]
+            points = [PointStruct(id=c.chunk_id, vector=c.embedding if c.embedding is not None else [], payload=c.model_dump(exclude={"embedding"})) for c in batch]
             self.client.upsert(collection_name="documents", points=points)
 
     @retry(wait=wait_exponential(multiplier=1, min=2, max=10), stop=stop_after_attempt(3))

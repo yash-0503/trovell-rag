@@ -1233,7 +1233,7 @@ def ingest(
         _err_console().print(f"[bad]Could not prepare the vector store: {exc}[/]")
         raise typer.Exit(code=1) from None
 
-    results: List[Tuple[str, int, int]] = []
+    results: List[Tuple[str, int, int, int, Dict[str, int]]] = []
     failures: List[Tuple[str, str]] = []
     started = time.monotonic()
 
