@@ -7,6 +7,34 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed — the xlrd version pin, and the comment that explained it
+
+The dependency read `xlrd>=1.2.0,<2.0` with the comment "2.0+ dropped
+.xls support". It is the other way round: xlrd reads the historical
+`.xls` format and nothing else, and version 2.0 removed **.xlsx**
+support, not `.xls`. The upstream README is explicit — "This library
+will no longer read anything other than .xls files."
+
+So the pin held the dependency back for no reason, and the comment —
+the thing a reader trusts — stated the opposite of the truth. The error
+message told users that `xlrd==1.2.0 is required for legacy .xls
+support`, which is not what the package does. The pin now allows 2.x,
+and every API the parser uses is present and unchanged in it.
+
+There were no xlrd tests, which is why the comment survived. There are
+now: `tests/test_xls_parsing.py` builds a BIFF5 workbook byte by byte
+in the test — Excel 5.0 is a flat record stream rather than the OLE2
+compound document, so it needs no writer dependency — and checks that
+the parser reads it, that the error message names the package rather
+than a version, and that the pin and its comment do not drift back.
+
+### Changed — the CI and release actions were bumped
+
+`checkout` v4→v7, `setup-python` v5→v7, `upload-artifact` v4→v7,
+`action-gh-release` v2→v3. All are Node 24 runtime migrations, applied
+in one commit so CI validates the combination the workflows actually
+run.
+
 ## [0.2.0] — 2026-12-25
 
 ### Fixed — page numbers are no longer fabricated for non-PDF formats
