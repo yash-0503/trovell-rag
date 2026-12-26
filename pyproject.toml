@@ -88,7 +88,10 @@ dependencies = [
     "pillow>=10.0.0",
     "rich>=13.0.0",
     "striprtf>=0.0.26",
-    "xlrd>=1.2.0,<2.0",   # 2.0+ dropped .xls support
+    # xlrd reads the historical .xls format and nothing else. Version
+    # 2.0 dropped .xlsx support, not .xls, so the upper bound was
+    # holding the dependency back for no reason.
+    "xlrd>=1.2.0,<3.0",
     "odfpy>=1.4.0",
 ]
 

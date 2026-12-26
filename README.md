@@ -5,6 +5,10 @@
 [![License](https://img.shields.io/pypi/l/trovell-rag.svg)](https://github.com/yash-0503/trovell-rag/blob/main/LICENSE)
 [![Python](https://img.shields.io/pypi/pyversions/trovell-rag.svg)](https://pypi.org/project/trovell-rag/)
 
+> **Beta.** v0.2.0 is the second public release. The API is stable enough
+> to build on, and the things that are rough are listed under
+> [Known limits](#known-limits) rather than left to be discovered.
+
 ![Trovell](docs/images/trovell.png)
 
 **Put a folder of PDFs, Word documents and spreadsheets somewhere, and ask it questions in plain language.**
@@ -17,6 +21,11 @@ page it came from.
 ```bash
 pip install trovell-rag
 ```
+
+> The project was renamed from Atrium. `atrium-rag` on PyPI is retired,
+> so `pip install atrium-rag` no longer resolves. `import trovell` and
+> the `trovell` command are current, and the `atrium` command still
+> works as an alias that says so.
 
 ![trovell benchmark: R@5 0.762 on 23 documents — Docling 0.691, Unstructured 0.621](docs/images/benchmark.png)
 

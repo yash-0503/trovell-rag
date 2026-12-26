@@ -2858,14 +2858,22 @@ class UniversalParser:
     # -- Legacy XLS (Tier 2.2) ---------------------------------------------
 
     def _parse_xls(self, file_bytes: bytes) -> list[ParsedElement]:
-        """Legacy .xls via xlrd 1.2.0 (the last release with .xls
-        support — xlrd 2.0+ only handles .xlsx). Hidden sheets are
-        skipped via `sheet_visible()`, mirroring the XLSX path."""
+        """Legacy .xls via xlrd.
+
+        xlrd reads the historical .xls format and nothing else. Version
+        2.0 dropped .xlsx support, not .xls — so 1.2.0 is not the last
+        release that can read these files, and the pin was holding the
+        dependency back for no reason.
+
+        Hidden sheets are skipped via the book's `_sheet_visibility`
+        list, mirroring the XLSX path.
+        """
         try:
             import xlrd
         except ImportError as exc:
             raise RuntimeError(
-                "xlrd==1.2.0 is required for legacy .xls support. Add it to requirements.txt."
+                "xlrd is required for legacy .xls support. Install it with "
+                "'pip install xlrd'."
             ) from exc
         try:
             book = xlrd.open_workbook(file_contents=file_bytes, formatting_info=False)
@@ -2873,9 +2881,12 @@ class UniversalParser:
             raise ValueError(f"XLS is corrupt or unreadable: {exc}") from None
 
         elements: list[ParsedElement] = []
-        # xlrd 1.2.0 has no `sheet_visible()` method; visibility lives on
-        # the book's `_sheet_visibility` list as integers — 0 = visible,
+        # xlrd has no `sheet_visible()` method; visibility lives on the
+        # book's `_sheet_visibility` list as integers — 0 = visible,
         # 1 = hidden, 2 = very hidden. Anything non-zero is excluded.
+        # It is a private attribute, so it is read defensively: if a
+        # future xlrd drops it, every sheet is treated as visible
+        # rather than every sheet being skipped.
         visibility = getattr(book, "_sheet_visibility", [0] * book.nsheets)
         for sheet_idx in range(book.nsheets):
             if sheet_idx < len(visibility) and visibility[sheet_idx] != 0:
