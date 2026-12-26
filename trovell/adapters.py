@@ -133,7 +133,18 @@ _PG_SCHEMA_VERSION_EXPR = (
 # parent. The same expression builds the partial vector index and
 # filters the query, and the two must match exactly or the index is
 # not used.
-_PG_IS_PARENT_FALSE = "COALESCE((payload->>'is_parent')::boolean, false) = false"
+#
+# It compares text and does not cast: `'maybe'::boolean` raises, and
+# one such payload would fail every filtered search. Anything other
+# than `true`, a missing value included, is not a parent.
+_PG_IS_PARENT_FALSE = "(payload->>'is_parent') IS DISTINCT FROM 'true'"
+
+# The index over that filter, and its name in earlier releases. The old
+# one has the cast in its predicate, so the filter no longer matches it,
+# and it rejects every write of a payload whose `is_parent` is not a
+# boolean. It is dropped once the new one is ready.
+_PG_CHILDREN_INDEX = "idx_chunks_embedding_hnsw_children_v2"
+_PG_OLD_CHILDREN_INDEX = "idx_chunks_embedding_hnsw_children"
 
 # The pgvector version that introduced the hnsw index. An older
 # server has the vector type but no way to index it, and the adapter
@@ -165,7 +176,7 @@ _PG_INDEXES = (
         _PG_HNSW_MIN_VERSION,
     ),
     (
-        "idx_chunks_embedding_hnsw_children",
+        _PG_CHILDREN_INDEX,
         "ON chunks USING hnsw (embedding vector_cosine_ops) "
         f"WHERE {_PG_IS_PARENT_FALSE}",
         _PG_HNSW_MIN_VERSION,
@@ -943,6 +954,29 @@ class PgVectorAdapter:
                     "queries will fall back to a sequential scan",
                     name, type(exc).__name__, exc,
                 )
+        try:
+            with self.pool.connection() as conn:
+                self._drop_old_children_index(conn)
+        except Exception as exc:
+            log.warning(
+                "could not drop the old %s index on chunks (%s: %s)",
+                _PG_OLD_CHILDREN_INDEX, type(exc).__name__, exc,
+            )
+
+    @staticmethod
+    def _drop_old_children_index(conn) -> None:
+        """Drop the children index of earlier releases, once the index
+        that replaces it is ready."""
+        autocommit = conn.autocommit
+        try:
+            conn.autocommit = True
+            if _pg_index_valid(conn, _PG_CHILDREN_INDEX):
+                conn.execute(
+                    "DROP INDEX CONCURRENTLY IF EXISTS "
+                    f'"{_PG_OLD_CHILDREN_INDEX}"'
+                )
+        finally:
+            conn.autocommit = autocommit
 
     @staticmethod
     def _create_index_concurrently(conn, name: str, ddl: str) -> None:

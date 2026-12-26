@@ -508,7 +508,7 @@ class TestPgVectorSearchSQLComposition:
         sql = cursor.execute.call_args.args[0]
         # No WHERE clause filtering is_parent; the helper builds SQL
         # dynamically and only adds WHERE when a filter applies.
-        assert "WHERE COALESCE" not in sql
+        assert "WHERE" not in sql
         assert "ORDER BY embedding" in sql
         assert "LIMIT" in sql
 
@@ -517,7 +517,7 @@ class TestPgVectorSearchSQLComposition:
         cursor.fetchall.return_value = []
         adapter.search_children([0.0] * 4, top_k=5)
         sql = cursor.execute.call_args.args[0]
-        assert "COALESCE((payload->>'is_parent')::boolean, false) = false" in sql
+        assert "(payload->>'is_parent') IS DISTINCT FROM 'true'" in sql
 
     def test_search_with_score_threshold_adds_threshold_sql(self):
         adapter, _pool, _conn, cursor = _make_pg_adapter()
