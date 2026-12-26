@@ -12,7 +12,7 @@ build-backend = "setuptools.build_meta"
 # pick your own name — the import path and CLI name are independent
 # of it.
 name = "trovell-rag"
-version = "0.2.0"
+version = "0.2.1"
 description = "Trovell — universal RAG ingestion: parse, chunk, embed, and retrieve across PDF, Office, HTML, and Markdown."
 readme = "README.md"
 requires-python = ">=3.10"

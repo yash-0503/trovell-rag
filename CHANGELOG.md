@@ -7,6 +7,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.2.1] — 2026-12-26
+
 ### Fixed — the xlrd version pin, and the comment that explained it
 
 The dependency read `xlrd>=1.2.0,<2.0` with the comment "2.0+ dropped

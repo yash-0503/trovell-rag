@@ -5,7 +5,7 @@
 [![License](https://img.shields.io/pypi/l/trovell-rag.svg)](https://github.com/yash-0503/trovell-rag/blob/main/LICENSE)
 [![Python](https://img.shields.io/pypi/pyversions/trovell-rag.svg)](https://pypi.org/project/trovell-rag/)
 
-> **Beta.** v0.2.0 is the second public release. The API is stable enough
+> **Beta.** v0.2.1 is the third public release. The API is stable enough
 > to build on, and the things that are rough are listed under
 > [Known limits](#known-limits) rather than left to be discovered.
 
