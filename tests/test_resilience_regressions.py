@@ -603,3 +603,30 @@ def test_concurrent_reingest_of_one_document_leaves_one_version(local_store):
     run_ids = {hit.get("ingest_run_id") for hit in stored}
     # Every surviving chunk belongs to one ingest, not to two.
     assert len(run_ids) == 1, f"the corpus holds two versions: {run_ids}"
+
+
+@pytest.mark.parametrize("broken", ["embed", "retrieve"])
+def test_search_errors_hide_internal_detail(app_with_mocks, monkeypatch, caplog, broken):
+    app, _, embedder, _ = app_with_mocks
+    secret = "postgresql://admin:pw@10.0.0.5:5432/db /srv/app/store.db"
+
+    def boom(*args, **kwargs):
+        raise RuntimeError(secret)
+
+    monkeypatch.setenv("HYBRID_ENABLED", "0")
+    monkeypatch.setenv("RERANK_ENABLED", "0")
+    if broken == "embed":
+        embedder.embed.side_effect = boom
+    else:
+        embedder.embed.side_effect = None
+        embedder.embed.return_value = [[0.0]]
+        monkeypatch.setattr("trovell.retrieval.retrieve_and_rerank", boom)
+
+    res = TestClient(app).post("/search", json={"query": "hello"})
+
+    assert res.status_code == 503
+    detail = res.json()["detail"]
+    for leak in ("postgresql", "10.0.0.5", "/srv", "RuntimeError"):
+        assert leak not in detail
+    assert "error id: " in detail
+    assert secret in caplog.text

@@ -849,11 +849,17 @@ async def search(body: SearchRequest):
             )
 
     started = time.monotonic()
+
+    def _safe_503(message: str, exc: Exception) -> HTTPException:
+        """Log the full error; give the client a fixed message and an ID."""
+        error_id = uuid.uuid4().hex[:12]
+        log.error("%s [error_id=%s]", message, error_id, exc_info=exc)
+        return HTTPException(503, f"{message} (error id: {error_id})")
+
     try:
         query_vector = (await asyncio.to_thread(embedder.embed, [query]))[0]
     except Exception as exc:
-        log.warning("search embed failed: %s", exc)
-        raise HTTPException(503, f"Embedder unavailable: {_explain(exc)}") from exc
+        raise _safe_503("Embedder unavailable", exc) from exc
 
     # The lexical (BM25) half of the hybrid path. The index is built
     # from the corpus on demand and cached; `retrieve_and_rerank`
@@ -896,8 +902,7 @@ async def search(body: SearchRequest):
             stats=stats,
         )
     except Exception as exc:
-        log.warning("search retrieval failed: %s", exc)
-        raise HTTPException(503, f"Retrieval failed: {exc}") from exc
+        raise _safe_503("Retrieval failed", exc) from exc
 
     reranked = bool(stats.get("reranked", False))
     if reranker is not None and not reranked:
