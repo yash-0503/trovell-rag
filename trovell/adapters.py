@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional, Protocol, Tuple
 from tenacity import retry, stop_after_attempt, wait_exponential
 
 from trovell.config import DEFAULTS, data_path
+from trovell.filters import ChunkFilter
 from trovell.models import ChunkRecord, source_fields, source_section_index
 
 log = logging.getLogger("ingest.adapters")
@@ -170,7 +171,16 @@ _PG_INDEXES = (
         f"WHERE {_PG_IS_PARENT_FALSE}",
         _PG_HNSW_MIN_VERSION,
     ),
+    # The knowledge base a chunk belongs to. It lives in the JSONB
+    # payload, so it needs an expression index to be filterable
+    # without a scan of every row's JSONB.
+    ("idx_chunks_kb_id", "ON chunks ((payload->>'kb_id'))", None),
 )
+
+# How much a filtered pgvector search over-fetches when the server is
+# too old for `hnsw.iterative_scan`. The rows are trimmed back to
+# `top_k` in Python afterwards.
+PG_FILTER_OVERFETCH = 4
 
 
 def _pgvector_version(conn) -> Optional[Tuple[int, int]]:
@@ -264,6 +274,9 @@ class VectorDBAdapter(Protocol):
     ) -> None: ...
     def count_chunks(self) -> int: ...
     def list_chunks(self) -> List[Dict[str, Any]]: ...
+    def list_document_chunks(
+        self, doc_id: str, limit: int = 50, offset: int = 0
+    ) -> List[Dict[str, Any]]: ...
     def close(self) -> None: ...
     def health(self) -> bool: ...
     def collection_schema_version(self) -> int: ...
@@ -272,16 +285,20 @@ class VectorDBAdapter(Protocol):
         query_vector: List[float],
         top_k: int = 5,
         score_threshold: Optional[float] = None,
+        filter: Optional["ChunkFilter"] = None,
     ) -> List[Dict[str, Any]]: ...
     def search_children(
         self,
         query_vector: List[float],
         top_k: int = 5,
         score_threshold: Optional[float] = None,
+        filter: Optional["ChunkFilter"] = None,
     ) -> List[Dict[str, Any]]: ...
     def retrieve_parents(
         self, parent_ids: List[str]
     ) -> Dict[str, Dict[str, Any]]: ...
+    def delete_document(self, doc_id: str) -> int: ...
+    def set_document_kb(self, doc_id: str, kb_id: str) -> int: ...
 
 # ---------------------------------------------------------------------------
 # The store factory
@@ -512,6 +529,104 @@ def _quiet_pool_logs():
             logger.setLevel(level)
 
 
+def _qdrant_filter(chunk_filter: Optional[ChunkFilter]):
+    """Compile a `ChunkFilter` into a Qdrant `Filter`.
+
+    The filter is applied *inside* the vector search, not after it.
+    That is what makes a knowledge-base-scoped search correct: a
+    corpus of 100k chunks with one knowledge base holding 500 of them
+    has to return those 500, and a post-filter over an over-fetch
+    would return nothing — the unfiltered neighbours fill the budget
+    first, and the knowledge base never appears in the window.
+
+    The page number lives at `source.page_number` in the payload (see
+    `source_fields`), so the condition key is the nested path. Qdrant
+    resolves a dotted key against the nested payload object.
+    """
+    if chunk_filter is None or chunk_filter.is_empty():
+        return None
+    from qdrant_client.models import FieldCondition, Filter, MatchAny, Range
+
+    # Typed as `List[Any]` because Qdrant's `Filter.must` is a list of
+    # a *union* of condition types, and a `list` is invariant — a
+    # `list[FieldCondition]` is not a `list[Condition]` to a type
+    # checker, even though every field condition is a condition.
+    must: List[Any] = []
+    if chunk_filter.kb_ids:
+        must.append(FieldCondition(key="kb_id", match=MatchAny(any=list(chunk_filter.kb_ids))))
+    if chunk_filter.doc_ids:
+        must.append(FieldCondition(key="doc_id", match=MatchAny(any=list(chunk_filter.doc_ids))))
+    if chunk_filter.element_types:
+        must.append(FieldCondition(
+            key="element_type", match=MatchAny(any=list(chunk_filter.element_types))))
+    if chunk_filter.chunking_strategies:
+        must.append(FieldCondition(
+            key="chunking_strategy", match=MatchAny(any=list(chunk_filter.chunking_strategies))))
+    if chunk_filter.page_numbers:
+        must.append(FieldCondition(
+            key="source.page_number", match=MatchAny(any=list(chunk_filter.page_numbers))))
+    if chunk_filter.min_page is not None or chunk_filter.max_page is not None:
+        bounds = {}
+        if chunk_filter.min_page is not None:
+            bounds["gte"] = int(chunk_filter.min_page)
+        if chunk_filter.max_page is not None:
+            bounds["lte"] = int(chunk_filter.max_page)
+        must.append(FieldCondition(key="source.page_number", range=Range(**bounds)))
+    if not must:
+        return None
+    return Filter(must=must)
+
+
+def _pg_filter(chunk_filter: Optional[ChunkFilter]) -> Tuple[str, List[Any]]:
+    """Compile a `ChunkFilter` into a SQL fragment and its parameters.
+
+    The filter is applied in the same statement as the vector search,
+    so the rows that come back are already the filtered top-k.
+
+    Two portability notes. `doc_id` is a real column, but `kb_id` and
+    `element_type` live in the JSONB payload, and the page number is
+    nested at `source.page_number` — the same place `source_fields`
+    reads it from. And the page number is cast to an integer only
+    inside a CASE, because a payload whose page number is not a
+    number would make a bare `::int` raise and take the whole query
+    down with it.
+    """
+    if chunk_filter is None or chunk_filter.is_empty():
+        return "", []
+    clauses: List[str] = []
+    params: List[Any] = []
+    if chunk_filter.kb_ids:
+        clauses.append("(payload->>'kb_id') = ANY(%s)")
+        params.append(list(chunk_filter.kb_ids))
+    if chunk_filter.doc_ids:
+        clauses.append("doc_id = ANY(%s)")
+        params.append(list(chunk_filter.doc_ids))
+    if chunk_filter.element_types:
+        clauses.append("(payload->>'element_type') = ANY(%s)")
+        params.append(list(chunk_filter.element_types))
+    if chunk_filter.chunking_strategies:
+        clauses.append("(payload->>'chunking_strategy') = ANY(%s)")
+        params.append(list(chunk_filter.chunking_strategies))
+    # A payload page number that is not a number is NULL, not an
+    # error: the CASE guards the cast.
+    page_expr = (
+        "CASE WHEN (payload->'source'->>'page_number') ~ '^[0-9]+$' "
+        "THEN (payload->'source'->>'page_number')::int END"
+    )
+    if chunk_filter.page_numbers:
+        clauses.append(f"{page_expr} = ANY(%s)")
+        params.append(list(chunk_filter.page_numbers))
+    if chunk_filter.min_page is not None:
+        clauses.append(f"{page_expr} >= %s")
+        params.append(int(chunk_filter.min_page))
+    if chunk_filter.max_page is not None:
+        clauses.append(f"{page_expr} <= %s")
+        params.append(int(chunk_filter.max_page))
+    if not clauses:
+        return "", []
+    return " WHERE " + " AND ".join(clauses), params
+
+
 class QdrantAdapter:
     def __init__(self, host: str, port: int = 6333):
         self.client = _qdrant_client_cls()(host=host, port=port)
@@ -526,6 +641,38 @@ class QdrantAdapter:
         else:
             self.client.create_collection(collection_name=name, vectors_config=VectorParams(size=dim, distance=Distance.COSINE))
         self._ensure_schema_version_index(name)
+        self._ensure_keyword_indexes(name)
+
+    def _ensure_keyword_indexes(self, name: str) -> None:
+        """Index the fields a filtered search filters on.
+
+        Without a payload index, a Qdrant filter is a collection scan:
+        the server reads every point to find the ones that match. That
+        is fine for a probe that matches a handful of points, and
+        useless for a knowledge-base filter — which matches most or
+        none of the corpus and has to be applied to every candidate.
+
+        `doc_id` and `kb_id` are the two the retrieval path filters on.
+        Best-effort, like the schema-version index: a server that
+        refuses the index still answers correctly, just slowly, so a
+        failure here must not stop the service from starting.
+        """
+        from qdrant_client.models import PayloadSchemaType
+
+        for field in ("doc_id", "kb_id"):
+            try:
+                self.client.create_payload_index(
+                    collection_name=name,
+                    field_name=field,
+                    field_schema=PayloadSchemaType.KEYWORD,
+                )
+            except Exception as exc:
+                log.warning(
+                    "could not create the %s payload index on %r (%s: %s); "
+                    "filtered searches will scan the collection instead of "
+                    "seeking",
+                    field, name, type(exc).__name__, exc,
+                )
 
     def _ensure_schema_version_index(self, name: str) -> None:
         """Index the payload's schema version, so the probe is a seek.
@@ -651,6 +798,7 @@ class QdrantAdapter:
                     "chunk_id": str(payload.get("chunk_id") or p.id),
                     "doc_id": payload.get("doc_id", "") or "",
                     "text": payload.get("text", "") or "",
+                    "filename": ((payload.get("source") or {}).get("file_name") or ""),
                     "page_number": page_number,
                     "section_index": section_index,
                     "section_path": section_path,
@@ -658,8 +806,61 @@ class QdrantAdapter:
                     "is_parent": bool(payload.get("is_parent", False)),
                     "parent_id": payload.get("parent_id"),
                     "chunking_strategy": payload.get("chunking_strategy", ""),
+                    "kb_id": payload.get("kb_id"),
                 })
             if offset is None:
+                break
+        return out
+
+    def list_document_chunks(
+        self, doc_id: str, limit: int = 50, offset: int = 0
+    ) -> List[Dict[str, Any]]:
+        """One document's chunks, in the `list_chunks` shape.
+
+        `list_chunks` is a full corpus read — it exists to build the
+        lexical index. Reading one document's chunks through it would
+        pull the whole collection into memory to show one page of one
+        document, so this filters on `doc_id` instead.
+        """
+        from qdrant_client.models import FieldCondition, Filter, MatchValue
+
+        out: List[Dict[str, Any]] = []
+        scroll_offset = None
+        skipped = 0
+        while len(out) < limit:
+            points, scroll_offset = self.client.scroll(
+                collection_name="documents",
+                scroll_filter=Filter(must=[
+                    FieldCondition(key="doc_id", match=MatchValue(value=doc_id))
+                ]),
+                limit=min(512, limit - len(out) + skipped),
+                offset=scroll_offset,
+                with_payload=True,
+                with_vectors=False,
+            )
+            if not points:
+                break
+            for p in points:
+                if skipped < offset:
+                    skipped += 1
+                    continue
+                payload = p.payload or {}
+                page_number, section_path = source_fields(payload)
+                out.append({
+                    "chunk_id": str(payload.get("chunk_id") or p.id),
+                    "doc_id": payload.get("doc_id", "") or "",
+                    "text": payload.get("text", "") or "",
+                    "filename": ((payload.get("source") or {}).get("file_name") or ""),
+                    "page_number": page_number,
+                    "section_index": source_section_index(payload),
+                    "section_path": section_path,
+                    "element_type": payload.get("element_type", ""),
+                    "is_parent": bool(payload.get("is_parent", False)),
+                    "parent_id": payload.get("parent_id"),
+                    "chunking_strategy": payload.get("chunking_strategy", ""),
+                    "kb_id": payload.get("kb_id"),
+                })
+            if scroll_offset is None:
                 break
         return out
 
@@ -701,6 +902,7 @@ class QdrantAdapter:
             "is_parent": bool(payload.get("is_parent", False)),
             "parent_id": payload.get("parent_id"),
             "chunking_strategy": payload.get("chunking_strategy", ""),
+            "kb_id": payload.get("kb_id"),
         }
 
     def collection_schema_version(self) -> int:
@@ -737,6 +939,7 @@ class QdrantAdapter:
         query_vector: List[float],
         top_k: int = 5,
         score_threshold: Optional[float] = None,
+        filter: Optional[ChunkFilter] = None,
     ) -> List[Dict[str, Any]]:
         """Flat v0 path: no filter. Legacy points and v1 children both
         returned; the caller sorts/dedups by score."""
@@ -745,6 +948,9 @@ class QdrantAdapter:
             "query_vector": list(query_vector),
             "limit": int(top_k),
         }
+        compiled = _qdrant_filter(filter)
+        if compiled is not None:
+            kwargs["query_filter"] = compiled
         if score_threshold is not None:
             kwargs["score_threshold"] = float(score_threshold)
         hits = _qdrant_search(self.client, **kwargs)
@@ -755,18 +961,30 @@ class QdrantAdapter:
         query_vector: List[float],
         top_k: int = 5,
         score_threshold: Optional[float] = None,
+        filter: Optional[ChunkFilter] = None,
     ) -> List[Dict[str, Any]]:
         """v1 path: filter `is_parent=False`. Returns children only;
         parents are excluded from the candidate set."""
         from qdrant_client.models import FieldCondition, Filter, MatchValue
 
+        compiled = _qdrant_filter(filter)
+        # See `_qdrant_filter`: Qdrant's `Filter.must` takes a list of
+        # a union of condition types, and a list is invariant.
+        conditions: List[Any] = [
+            FieldCondition(key="is_parent", match=MatchValue(value=False)),
+        ]
+        if compiled is not None:
+            # The knowledge-base / document / metadata conditions are
+            # ANDed with the children-only condition, not replaced by
+            # it — a filter applied to only one of `search` and
+            # `search_children` would silently return unfiltered
+            # results on half the corpora.
+            conditions.extend(compiled.must or [])
         kwargs: Dict[str, Any] = {
             "collection_name": "documents",
             "query_vector": list(query_vector),
             "limit": int(top_k),
-            "query_filter": Filter(must=[
-                FieldCondition(key="is_parent", match=MatchValue(value=False)),
-            ]),
+            "query_filter": Filter(must=conditions),
         }
         if score_threshold is not None:
             kwargs["score_threshold"] = float(score_threshold)
@@ -800,6 +1018,8 @@ class QdrantAdapter:
             section_index = source_section_index(payload)
             out[key] = {
                 "text": payload.get("text", ""),
+                "doc_id": payload.get("doc_id", ""),
+                "kb_id": payload.get("kb_id"),
                 "page_number": page_number,
                 "section_index": section_index,
                 "section_path": section_path,
@@ -807,9 +1027,56 @@ class QdrantAdapter:
             }
         return out
 
+    def delete_document(self, doc_id: str) -> int:
+        """Remove every point of a document.
+
+        The metadata row is only removed after this succeeds, so a
+        document that is still in the corpus never disappears from the
+        listing.
+        """
+        from qdrant_client.models import FieldCondition, Filter, MatchValue
+
+        try:
+            self.client.delete(
+                collection_name="documents",
+                points_selector=Filter(must=[
+                    FieldCondition(key="doc_id", match=MatchValue(value=doc_id))
+                ]),
+            )
+        except Exception:
+            return 0
+        return 1
+
+    def set_document_kb(self, doc_id: str, kb_id: str) -> int:
+        """Move a document's points into a knowledge base.
+
+        The knowledge base is enforced by a filter over the points, so
+        assigning a document to one has to write the tag onto the
+        points — a label on the metadata alone would leave the corpus
+        searchable outside the knowledge base it was filed under.
+        """
+        from qdrant_client.models import FieldCondition, Filter, MatchValue
+
+        try:
+            self.client.set_payload(
+                collection_name="documents",
+                payload={"kb_id": kb_id},
+                points_selector=Filter(must=[
+                    FieldCondition(key="doc_id", match=MatchValue(value=doc_id))
+                ]),
+            )
+        except Exception:
+            return 0
+        return 1
+
 class PgVectorAdapter:
     def __init__(self, conn_info: str):
         self.pool = _connection_pool_cls()(conn_info)
+        # Whether the server's pgvector supports `hnsw.iterative_scan`.
+        # Resolved on first use and cached: the version check is a
+        # round trip and the answer cannot change while the process
+        # runs.
+        self._iterative_scan: Optional[bool] = None
 
     def ensure_collection(self, name: str, dim: int) -> None:
         with self.pool.connection() as conn:
@@ -1096,6 +1363,7 @@ class PgVectorAdapter:
                 "chunk_id": str(chunk_id),
                 "doc_id": doc_id or "",
                 "text": payload.get("text", "") or "",
+                "filename": ((payload.get("source") or {}).get("file_name") or ""),
                 "page_number": page_number,
                 "section_index": section_index,
                 "section_path": section_path,
@@ -1103,6 +1371,49 @@ class PgVectorAdapter:
                 "is_parent": bool(payload.get("is_parent", False)),
                 "parent_id": payload.get("parent_id"),
                 "chunking_strategy": payload.get("chunking_strategy", ""),
+                "kb_id": payload.get("kb_id"),
+            })
+        return out
+
+    def list_document_chunks(
+        self, doc_id: str, limit: int = 50, offset: int = 0
+    ) -> List[Dict[str, Any]]:
+        """One document's chunks, in the `list_chunks` shape.
+
+        `list_chunks` is a full corpus read — it exists to build the
+        lexical index. Reading one document's chunks through it would
+        pull the whole table into memory to show one page of one
+        document, so this asks the index on `doc_id` instead.
+        """
+        out: List[Dict[str, Any]] = []
+        with self.pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT chunk_id, doc_id, payload FROM chunks WHERE doc_id = %s "
+                "ORDER BY chunk_id LIMIT %s OFFSET %s",
+                (doc_id, limit, offset),
+            ).fetchall()
+        for row in rows:
+            chunk_id, row_doc_id, raw_payload = row[0], row[1], row[2]
+            payload = raw_payload
+            if not isinstance(payload, dict):
+                try:
+                    payload = json.loads(payload or "{}")
+                except (ValueError, TypeError):
+                    payload = {}
+            page_number, section_path = source_fields(payload)
+            out.append({
+                "chunk_id": str(chunk_id),
+                "doc_id": row_doc_id or "",
+                "text": payload.get("text", "") or "",
+                "filename": ((payload.get("source") or {}).get("file_name") or ""),
+                "page_number": page_number,
+                "section_index": source_section_index(payload),
+                "section_path": section_path,
+                "element_type": payload.get("element_type", ""),
+                "is_parent": bool(payload.get("is_parent", False)),
+                "parent_id": payload.get("parent_id"),
+                "chunking_strategy": payload.get("chunking_strategy", ""),
+                "kb_id": payload.get("kb_id"),
             })
         return out
 
@@ -1154,6 +1465,7 @@ class PgVectorAdapter:
             "is_parent": bool(payload.get("is_parent", False)),
             "parent_id": payload.get("parent_id"),
             "chunking_strategy": payload.get("chunking_strategy", ""),
+            "kb_id": payload.get("kb_id"),
         }
 
     def collection_schema_version(self) -> int:
@@ -1193,13 +1505,37 @@ class PgVectorAdapter:
         score_threshold: Optional[float],
         where_clause: str = "",
         where_params: tuple = (),
+        chunk_filter: Optional[ChunkFilter] = None,
     ) -> List[Dict[str, Any]]:
         """Shared SELECT for `search` and `search_children`. Cosine
         similarity is `1 - (embedding <=> %s::vector)`. `where_clause`
         gates the v1 `is_parent` filter; passed as a parameterizable
         SQL fragment because pgvector's `<=>` operator doesn't bind
-        into a single placeholder."""
+        into a single placeholder.
+
+        A `chunk_filter` is compiled into the same statement, so the
+        rows that come back are the filtered top-k rather than the
+        top-k of the whole corpus.
+        """
         qvec = list(query_vector)
+        filter_clause, filter_params = _pg_filter(chunk_filter)
+        if filter_clause:
+            if where_clause:
+                where_clause = f"{where_clause} AND {filter_clause[7:]}"
+            else:
+                where_clause = filter_clause
+            where_params = tuple(where_params) + tuple(filter_params)
+
+        # With an HNSW index and a selective filter, Postgres can
+        # satisfy the index scan and then find fewer than `top_k`
+        # matching rows — the filtered ANN problem. pgvector 0.8
+        # fixed it with an iterative scan; on an older server the
+        # query over-fetches and trims in Python, which recovers the
+        # rows at the cost of scanning more of the index.
+        overfetch = 1
+        if filter_clause and not self._supports_iterative_scan():
+            overfetch = PG_FILTER_OVERFETCH
+
         threshold_sql = ""
         threshold_params: List[Any] = []
         if score_threshold is not None:
@@ -1216,31 +1552,65 @@ class PgVectorAdapter:
             f"FROM chunks{where_clause}{threshold_sql} "
             "ORDER BY embedding <=> %s::vector LIMIT %s"
         )
-        params = [qvec, *where_params, *threshold_params, qvec, int(top_k)]
+        params = [qvec, *where_params, *threshold_params, qvec, int(top_k) * overfetch]
         with self.pool.connection() as conn:
             _register_vector_fn()(conn)
+            if filter_clause:
+                self._enable_iterative_scan(conn)
             with conn.cursor() as cur:
                 cur.execute(sql, tuple(params))
                 rows = cur.fetchall()
-        return [
+        hits = [
             self._row_to_hit(chunk_id, doc_id, payload, score)
             for (chunk_id, doc_id, payload, score) in rows
         ]
+        if overfetch > 1:
+            hits = hits[:int(top_k)]
+        return hits
+
+    def _supports_iterative_scan(self) -> bool:
+        """Whether the server's pgvector is new enough for it.
+
+        `hnsw.iterative_scan` arrived in pgvector 0.8. On an older
+        server the setting does not exist, and setting it would raise
+        and fail the query.
+        """
+        if self._iterative_scan is None:
+            try:
+                with self.pool.connection() as conn:
+                    version = _pgvector_version(conn)
+                self._iterative_scan = bool(version and version >= (0, 8))
+            except Exception:
+                self._iterative_scan = False
+        return self._iterative_scan
+
+    def _enable_iterative_scan(self, conn) -> None:
+        """Ask pgvector to keep scanning until `top_k` rows match.
+
+        Best-effort: if the setting is refused, the over-fetch path
+        still returns the right rows, just less efficiently.
+        """
+        try:
+            conn.execute("SET hnsw.iterative_scan = 'strict_order'")
+        except Exception:
+            pass
 
     def search(
         self,
         query_vector: List[float],
         top_k: int = 5,
         score_threshold: Optional[float] = None,
+        filter: Optional[ChunkFilter] = None,
     ) -> List[Dict[str, Any]]:
         """Flat v0 path: no filter. v0 + v1 corpus both surface."""
-        return self._vector_search(query_vector, top_k, score_threshold)
+        return self._vector_search(query_vector, top_k, score_threshold, chunk_filter=filter)
 
     def search_children(
         self,
         query_vector: List[float],
         top_k: int = 5,
         score_threshold: Optional[float] = None,
+        filter: Optional[ChunkFilter] = None,
     ) -> List[Dict[str, Any]]:
         """v1 path: filter `is_parent = false` via JSONB lookup.
         Legacy rows without the field default to `false` via
@@ -1254,6 +1624,7 @@ class PgVectorAdapter:
             top_k,
             score_threshold,
             where_clause=f" WHERE {_PG_IS_PARENT_FALSE}",
+            chunk_filter=filter,
         )
 
     def retrieve_parents(
@@ -1284,9 +1655,44 @@ class PgVectorAdapter:
             section_index = source_section_index(payload)
             out[str(chunk_id)] = {
                 "text": payload.get("text", ""),
+                "doc_id": payload.get("doc_id", ""),
+                "kb_id": payload.get("kb_id"),
                 "page_number": page_number,
                 "section_index": section_index,
                 "section_path": section_path,
                 "element_type": payload.get("element_type", ""),
             }
         return out
+
+    def delete_document(self, doc_id: str) -> int:
+        """Remove every chunk of a document.
+
+        The metadata row is only removed after this succeeds, so a
+        document that is still in the corpus never disappears from the
+        listing.
+        """
+        try:
+            with self.pool.connection() as conn:
+                cursor = conn.execute("DELETE FROM chunks WHERE doc_id = %s", (doc_id,))
+                return int(cursor.rowcount or 0)
+        except Exception:
+            return 0
+
+    def set_document_kb(self, doc_id: str, kb_id: str) -> int:
+        """Move a document's chunks into a knowledge base.
+
+        The knowledge base is enforced by a filter over the chunks, so
+        assigning a document to one has to write the tag onto the
+        chunks — a label on the metadata alone would leave the corpus
+        searchable outside the knowledge base it was filed under.
+        """
+        try:
+            with self.pool.connection() as conn:
+                cursor = conn.execute(
+                    "UPDATE chunks SET payload = jsonb_set(payload, '{kb_id}', to_jsonb(%s::text)) "
+                    "WHERE doc_id = %s",
+                    (kb_id, doc_id),
+                )
+                return int(cursor.rowcount or 0)
+        except Exception:
+            return 0

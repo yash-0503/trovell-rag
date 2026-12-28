@@ -49,6 +49,11 @@ class ChunkRecord(BaseModel):
     # back to the strategy that shaped it. Persisted in the
     # Qdrant/PG payload alongside the text, so it survives a restart.
     chunking_strategy: str = ""
+    #: The knowledge base this chunk belongs to. Every document is in
+    #: exactly one knowledge base, so this is set on every chunk the
+    #: pipeline writes. Chunks written before knowledge bases existed
+    #: carry no kb_id; the migration re-tags them.
+    kb_id: Optional[str] = None
 
 
 def source_fields(payload: dict) -> tuple:

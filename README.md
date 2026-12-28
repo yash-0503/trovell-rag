@@ -83,7 +83,25 @@ trovell search "What is the retention policy?"
 trovell reingest ./docs/policy.md --doc-id policy --chunking-mode context_rich
 ```
 
-### From Python
+### From Python, over HTTP
+
+```python
+from trovell import Client
+
+client = Client(base_url="http://localhost:8000", api_key="your-key")
+
+client.ingest("report.pdf")
+for hit in client.search("retention policy", top_k=8)["results"]:
+    print(hit["score"], hit["page_number"], hit["text"][:80])
+```
+
+The client is thin on purpose: it sends the request, checks the status,
+and hands back the parsed body. A refusal raises `TrovellAPIError`,
+which carries the status, the server's message and the request id — so
+a failed call can be looked up in the dashboard's event history next to
+the stages the server did record.
+
+### From Python, as a library
 
 ```python
 from trovell.pipeline import ingest_document
@@ -124,6 +142,34 @@ for hit in hits:
 | `POST /search` | Search the corpus |
 | `GET /health` | Liveness + dependency probe |
 | `POST /preview` | Parse + chunk a document without embedding or storing it |
+
+### The dashboard API
+
+A separate surface, under `/api/`, for the developer dashboard. It is
+additive: nothing above changes its path, its body or its response.
+
+| Endpoint | What it does |
+|---|---|
+| `GET /api/knowledge-bases` | List knowledge bases |
+| `POST /api/knowledge-bases` | Create one |
+| `GET/PATCH/DELETE /api/knowledge-bases/{kb_id}` | Read, rename, delete (409 while it holds documents) |
+| `POST /api/knowledge-bases/{kb_id}/reindex` | Re-ingest every document in it |
+| `GET /api/documents` | The document list — filter by `kb_id`, `status`, `q` |
+| `GET /api/documents/{doc_id}` | One document, with its chunks |
+| `POST /api/documents` | Upload a document |
+| `POST /api/documents/{doc_id}/reprocess` | Re-chunk it |
+| `POST /api/documents/{doc_id}/retry` | Run a failed ingest again |
+| `DELETE /api/documents/{doc_id}` | Remove it from the corpus |
+| `GET /api/jobs` | The job list — filter by `status`, `doc_id` |
+| `GET /api/events` | Recorded request and stage events |
+| `GET /api/events/{event_id}` | One event, with its whole request |
+| `GET /api/stats/overview` | The overview aggregate |
+| `GET /api/config` | The effective configuration, redacted |
+| `GET/POST /api/keys`, `DELETE /api/keys/{key_id}` | Managed API keys |
+
+`POST /search` also takes `kb_id`, `kb_ids`, `doc_ids` and `filters` —
+all optional, and all absent by default, so an existing request body
+behaves exactly as it did.
 
 `POST /preview` is how you check what the parser made of a document
 before you commit it to the corpus.
@@ -268,6 +314,13 @@ list, with comments, is in `.env.example`.
 | `TROVELL_PDF_BACKEND` | `pdfplumber` | PDF library: `pdfplumber` or `pymupdf` |
 | `API_KEY` | — | Bearer token; empty = no auth (dev only) |
 | `ALLOWED_MIME_TYPES` | — | Comma-separated allowlist; empty = any |
+| `TROVELL_ALLOW_NETWORK` | `0` | Required, with `API_KEY`, to serve on a non-loopback address |
+| `META_DB_PATH` | `trovell_meta.db` | Where the metadata store keeps its file |
+| `DASHBOARD_ENABLED` | `1` | Serve the developer dashboard at `/dashboard` |
+| `RETAIN_SOURCE_BYTES` | `1` | Keep the uploaded bytes so a document can be re-processed |
+| `REQUEST_EVENTS_ENABLED` | `1` | Record the per-stage timings |
+| `REQUEST_EVENTS_RETENTION_SECONDS` | `604800` | How long a recorded event is kept |
+| `API_KEY_MANAGEMENT_ENABLED` | `0` | Allow API keys to be minted and revoked from the dashboard |
 
 Two defaults worth knowing: **reranking is off**, because it improves
 ranking on most corpora and regresses on forms, slides, math and scanned
@@ -312,6 +365,7 @@ the `local` extra, which needs no server and no key.
 | `trovell reingest` | Re-chunk an already-ingested document |
 | `trovell demo` | Ingest one document and search it back |
 | `trovell serve` | Run the API |
+| `trovell reindex-documents` | File every document in the corpus under a knowledge base |
 | `trovell version` | Print the version |
 
 ---

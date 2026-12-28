@@ -22,21 +22,34 @@ from pydantic import BaseModel, Field
 from trovell.adapters import build_store
 from trovell.config import DEFAULTS, data_path, env_bool, env_float, env_int, env_str
 from trovell.corpus_index import CorpusBm25Index
+from trovell.dashboard_api import DashboardServices, router as dashboard_router
 from trovell.embedder_config import build_embedder, default_base_url
 from trovell.errors import TrovellSetupError
 from trovell.job_store import JobStore
+from trovell.keys import KeyStore
+from trovell.meta_store import DEFAULT_KB_ID, MetaStore
+from trovell.migration import migrate_legacy_corpus
 from trovell.pipeline import format_skipped, run_ingestion
 from trovell.security import (
     check_content_length,
     check_mime,
+    check_network_exposure,
     check_payload_size,
     log_redacted_traceback,
     max_upload_bytes,
     redacted_traceback,
     require_api_key_if_configured,
     sanitize_job_error,
+    set_key_store,
 )
 from trovell.smart_chunker import DEFAULT_CHUNKING_MODE
+from trovell.telemetry import (
+    REQUEST_ID_HEADER,
+    new_request_id,
+    reset_request_id,
+    set_request_id,
+    set_writer,
+)
 from trovell.universal_parser import UniversalParser
 
 # Import the new modules
@@ -92,6 +105,54 @@ def _upload_filename(file: UploadFile) -> str:
 
 
 job_store = JobStore(db_path=str(data_path("JOB_DB_PATH", "jobs.db")))
+
+# The managed API keys. The legacy `API_KEY` env var still works on
+# its own; this store holds the keys minted from the dashboard.
+key_store = KeyStore(db_path=str(data_path("META_DB_PATH", "trovell_meta.db")))
+set_key_store(key_store)
+
+# The metadata store: knowledge bases, documents, request events.
+#
+# Opened on first use rather than at import time, like the vector
+# store — importing this module must not open a database, and the
+# test suite imports it without ever serving a request.
+_meta_store_instance: Optional[MetaStore] = None
+
+
+def _get_meta_store() -> Optional[MetaStore]:
+    """The metadata store, or None if it could not be opened.
+
+    None is a degraded mode, not a failure: the ingest and search
+    paths do not need it, so a deployment with an unwritable data
+    directory still serves them.
+    """
+    global _meta_store_instance
+    if _meta_store_instance is None:
+        try:
+            _meta_store_instance = MetaStore(
+                db_path=str(data_path("META_DB_PATH", "trovell_meta.db"))
+            )
+            _meta_store_instance.ensure_default_kb()
+        except Exception as exc:
+            log.warning(
+                "could not open the metadata store (%s: %s); the dashboard's "
+                "document and knowledge-base features will not work",
+                type(exc).__name__, exc,
+            )
+            return None
+    return _meta_store_instance
+
+
+def _source_to_retain(file_bytes: bytes, retain_source: Optional[bool]) -> Optional[bytes]:
+    """Whether the uploaded bytes are kept so the document can be
+    re-processed later without being uploaded again.
+
+    `None` means "use the configured default" — `RETAIN_SOURCE_BYTES`,
+    on by default.
+    """
+    if retain_source is None:
+        retain_source = env_bool("RETAIN_SOURCE_BYTES")
+    return file_bytes if retain_source else None
 # Per-doc concurrency cap for batch ingest. BackgroundTasks fires one
 # task per file and would otherwise allow unbounded parallelism, which
 # on a self-hosted single-host deployment can starve Qdrant/Ollama.
@@ -515,6 +576,18 @@ async def lifespan(app: FastAPI):
     module import, so tests that import `trovell.main` (e.g.
     `tests/test_v0_suite.py`) don't trigger the network call.
     """
+    # Is this server reachable from the network? If it is, it needs an
+    # API key *and* an explicit `TROVELL_ALLOW_NETWORK=1`. The check
+    # is here rather than only in `trovell serve` because the Docker
+    # image runs uvicorn directly and never goes through the CLI.
+    #
+    # `TROVELL_BIND` is what the server was told to bind to. It
+    # defaults to loopback, which is the safe answer.
+    try:
+        check_network_exposure(env_str("TROVELL_BIND", "127.0.0.1"))
+    except RuntimeError as exc:
+        _abort_startup(str(exc))
+
     if embedder is None:
         # The embedding endpoint is not configured. Say exactly what to
         # do and stop, instead of failing later with a traceback.
@@ -576,9 +649,63 @@ async def lifespan(app: FastAPI):
             type(exc).__name__, exc,
         )
         _abort_startup(_store_unreachable_message(exc))
+    # The dashboard's services. They live on `app.state` rather than
+    # as module globals so `trovell.dashboard_api` can reach them
+    # without importing this module back — this module imports the
+    # router, and a cycle between them would be an import error at
+    # startup rather than a subtle bug later.
+    meta_store = _get_meta_store()
+    if meta_store is not None:
+        meta_store.ensure_default_kb()
+        app.state.dashboard = DashboardServices(
+            db=_get_db(),
+            job_store=job_store,
+            meta_store=meta_store,
+            key_store=key_store,
+            ingest_upload=_run_one_ingestion,
+        )
+        # Bring a corpus that predates knowledge bases into one. This
+        # runs once — the migration records that it has run — and it is
+        # what stops "a knowledge-base-scoped search returns nothing
+        # from a corpus ingested last month".
+        try:
+            report = migrate_legacy_corpus(_get_db(), meta_store)
+            if report.get("ran") and report.get("documents"):
+                log.info(
+                    "knowledge-base migration: filed %d document(s) under the "
+                    "default knowledge base",
+                    report["documents"],
+                )
+            for error in report.get("errors", [])[:5]:
+                log.warning("knowledge-base migration: %s", error)
+        except Exception as exc:
+            log.warning(
+                "the knowledge-base migration did not run (%s: %s); "
+                "knowledge-base-scoped searches may not find older documents",
+                type(exc).__name__, exc,
+            )
+
+    # The telemetry writer. It records the stage timings the
+    # dashboard's observability view is made of, and it counts what it
+    # could not record — a trace that is quietly missing a stage is
+    # worse than one that says it is incomplete.
+    telemetry_writer = None
+    if meta_store is not None:
+        from trovell.telemetry import ensure_writer
+
+        telemetry_writer = ensure_writer(meta_store)
+
     try:
         yield
     finally:
+        if telemetry_writer is not None:
+            set_writer(None)
+            telemetry_writer.close()
+        if meta_store is not None:
+            try:
+                meta_store.close()
+            except Exception as exc:  # pragma: no cover - shutdown path
+                log.warning("could not close the metadata store: %s", exc)
         # The store holds a connection pool — for pgvector, worker
         # threads and open connections. Nothing closed it, so a reload
         # or a shutdown left them behind.
@@ -610,6 +737,7 @@ async def _setup_error_handler(request: Request, exc: TrovellSetupError):
 
 # Bearer-token gate. Skipped when API_KEY is empty (dev default).
 # See trovell.security for the matching + extraction logic.
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.middleware.base import BaseHTTPMiddleware
 
 
@@ -645,6 +773,88 @@ _ASYNC_JOB_MAX_BYTES = 50 * 1024 * 1024
 # the body before it is spooled, or the route's own cap is still
 # enforced after the disk was used.
 _UPLOAD_PATH_LIMITS = {"/jobs": _ASYNC_JOB_MAX_BYTES}
+
+
+class RequestIdMiddleware:
+    """Give every request an id, and put it on the response.
+
+    Pure ASGI, not `BaseHTTPMiddleware`. `BaseHTTPMiddleware` runs
+    the downstream app in a separate task, which makes the contextvar
+    holding the request id subtle to propagate and costs measurable
+    latency on every request. The raw form sets the id in the same
+    task that runs the handler — and the handler's context is the one
+    the ingest thread copies, so the id reaches the parse.
+
+    An id that arrives in the `X-Request-ID` header is used as-is, so
+    a caller can correlate its own request id with the trace.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = Headers(scope=scope)
+        request_id = headers.get(REQUEST_ID_HEADER) or new_request_id()
+        token = set_request_id(request_id)
+        started = time.monotonic()
+        status_code = 500
+
+        async def send_wrapper(message):
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = int(message.get("status", 500))
+                response_headers = MutableHeaders(scope=message)
+                response_headers.append(REQUEST_ID_HEADER, request_id)
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_wrapper)
+        finally:
+            # The span is written *before* the contextvar is cleared.
+            # The id is passed explicitly too, so the span belongs to
+            # this request whatever the contextvar says at the time —
+            # and the stages the handler recorded share that id, which
+            # is what makes one request one trace.
+            _record_http_span(
+                scope, request_id, status_code, (time.monotonic() - started) * 1000.0
+            )
+            reset_request_id(token)
+
+
+def _record_http_span(scope, request_id: str, status_code: int, duration_ms: float) -> None:
+    """Record the request as a span.
+
+    The operation is the route *template*, not the raw path: a raw
+    path carries every document id and every request id that has ever
+    been asked for, and an aggregation keyed on that grows without
+    bound and tells you nothing.
+    """
+    from trovell.telemetry import STAGE_HTTP, span as telemetry_span
+
+    method = scope.get("method", "")
+    path = scope.get("path", "")
+    route = scope.get("route")
+    template = getattr(route, "path", None) or path
+    operation = f"{method} {template}"
+    try:
+        with telemetry_span(
+            STAGE_HTTP,
+            request_id=request_id,
+            method=method,
+            path=path,
+            status_code=status_code,
+        ) as http_span:
+            http_span.operation = operation
+            http_span.duration_ms = duration_ms
+            if status_code >= 500:
+                http_span.status = "error"
+    except Exception:
+        # A telemetry failure must never become the request's
+        # failure.
+        pass
 
 
 class UploadSizeMiddleware(BaseHTTPMiddleware):
@@ -696,6 +906,10 @@ class UploadSizeMiddleware(BaseHTTPMiddleware):
 # unauthenticated client is turned away before its body is looked at.
 app.add_middleware(UploadSizeMiddleware)
 app.add_middleware(APIKeyMiddleware)
+# The request-id middleware is registered last, so it is the
+# outermost: every request gets an id, including one turned away by
+# the auth check.
+app.add_middleware(RequestIdMiddleware)
 
 
 # CORS. Off by default: an empty CORS_ALLOW_ORIGINS means no
@@ -721,7 +935,16 @@ if _cors_origins:
 def health():
     """Liveness + dependency probe. Returns 200 if the API is up and the
     vector DB + embedder are reachable; 503 otherwise (used by compose
-    healthcheck and any external uptime monitor)."""
+    healthcheck and any external uptime monitor).
+
+    `auth_required` says whether a bearer token is needed. It is how
+    the dashboard knows whether to ask for a key before it tries
+    anything: without it, the dashboard has to provoke a 401 to find
+    out, and a server with no key looks exactly like one with a key
+    it has not been given yet.
+    """
+    from trovell.security import api_key
+
     db_ok = bool(_get_db().health())
     embedder_ok = bool(embedder.health())
     status_code = 200 if (db_ok and embedder_ok) else 503
@@ -732,8 +955,30 @@ def health():
             "db": db_ok,
             "embedder": embedder_ok,
             "vector_db_type": DB_TYPE,
+            "auth_required": bool(api_key()),
         },
     )
+
+class MetadataFilter(BaseModel):
+    """The metadata a search is restricted to.
+
+    Every field is optional and absent means "no restriction on this
+    axis". The fields are the ones that mean the same thing on all
+    three vector stores: the knowledge base, the document, the
+    element type, the chunking strategy and the page.
+
+    ``section_path`` is deliberately not here. It is a *list* in the
+    payload, and "path starts with A/B" means three different things
+    across the three stores — a filter that means three different
+    things is worse than no filter.
+    """
+
+    element_type: Optional[List[str]] = None
+    chunking_strategy: Optional[List[str]] = None
+    page_number: Optional[List[int]] = None
+    min_page: Optional[int] = None
+    max_page: Optional[int] = None
+
 
 class SearchRequest(BaseModel):
     """Body of ``POST /search``.
@@ -774,6 +1019,26 @@ class SearchRequest(BaseModel):
     score_threshold: Optional[float] = Field(
         None,
         description="Minimum cosine similarity for a chunk to be returned.",
+    )
+    # -- knowledge-base and metadata scoping ---------------------------
+    # Every one of these is optional, and absent means the search is
+    # not restricted on that axis. An existing request body that
+    # omits all of them takes exactly the path it took before.
+    kb_id: Optional[str] = Field(
+        None,
+        description=(
+            "Confine the search to one knowledge base. A chunk that "
+            "belongs to no knowledge base is not returned."
+        ),
+    )
+    kb_ids: Optional[List[str]] = Field(
+        None, description="Confine the search to several knowledge bases.",
+    )
+    doc_ids: Optional[List[str]] = Field(
+        None, description="Confine the search to these documents.",
+    )
+    filters: Optional[MetadataFilter] = Field(
+        None, description="Restrict the search by chunk metadata.",
     )
 
 
@@ -848,6 +1113,17 @@ async def search(body: SearchRequest):
                 "serving the vector ranking for this query",
             )
 
+    # The filter. It is built once and handed to the retrieval layer,
+    # which pushes it into the store — a search confined to a
+    # knowledge base is confined *at the source*, not by discarding
+    # the results that came back.
+    chunk_filter = _build_chunk_filter(
+        kb_id=body.kb_id,
+        kb_ids=body.kb_ids,
+        doc_ids=body.doc_ids,
+        filters=body.filters,
+    )
+
     started = time.monotonic()
 
     def _safe_503(message: str, exc: Exception) -> HTTPException:
@@ -900,6 +1176,7 @@ async def search(body: SearchRequest):
             score_threshold=body.score_threshold,
             bm25_index=bm25_index,
             stats=stats,
+            chunk_filter=chunk_filter,
         )
     except Exception as exc:
         raise _safe_503("Retrieval failed", exc) from exc
@@ -934,6 +1211,10 @@ async def search(body: SearchRequest):
             "parent_text": hit.get("parent_text"),
             "parent_page_number": hit.get("parent_page_number"),
             "parent_section_path": hit.get("parent_section_path") or [],
+            # The knowledge base the chunk was filed under. A client
+            # that asked for one knowledge base can see that every
+            # result really came from it.
+            "kb_id": hit.get("kb_id"),
         })
 
     # How many chunks the store holds. Without it, an empty result is
@@ -966,8 +1247,61 @@ async def search(body: SearchRequest):
         "count": len(results),
         "corpus_chunks": corpus_chunks,
         "took_ms": int((time.monotonic() - started) * 1000),
+        # The knowledge base the search was confined to, and the
+        # request id that ties this query to its record in the
+        # observability view.
+        "kb_id": body.kb_id,
+        "kb_ids": body.kb_ids,
+        "doc_ids": body.doc_ids,
+        "request_id": _current_request_id(),
         "results": results,
     }
+
+
+def _build_chunk_filter(
+    kb_id: Optional[str] = None,
+    kb_ids: Optional[List[str]] = None,
+    doc_ids: Optional[List[str]] = None,
+    filters: Optional["MetadataFilter"] = None,
+):
+    """The one filter, from the request's scoping fields.
+
+    Returns None when nothing is restricted — which is the path every
+    existing request takes, and the path the vector store's own
+    behaviour is unchanged on.
+    """
+    from trovell.filters import ChunkFilter
+
+    wanted_kbs: List[str] = []
+    if kb_id:
+        wanted_kbs.append(kb_id)
+    for extra in kb_ids or []:
+        if extra not in wanted_kbs:
+            wanted_kbs.append(extra)
+
+    element_types = tuple(filters.element_type) if filters and filters.element_type else None
+    strategies = (
+        tuple(filters.chunking_strategy) if filters and filters.chunking_strategy else None
+    )
+    pages = tuple(filters.page_number) if filters and filters.page_number else None
+
+    chunk_filter = ChunkFilter(
+        kb_ids=tuple(wanted_kbs) if wanted_kbs else None,
+        doc_ids=tuple(doc_ids) if doc_ids else None,
+        element_types=element_types,
+        chunking_strategies=strategies,
+        page_numbers=pages,
+        min_page=filters.min_page if filters else None,
+        max_page=filters.max_page if filters else None,
+    )
+    return None if chunk_filter.is_empty() else chunk_filter
+
+
+def _current_request_id() -> Optional[str]:
+    """The id of the request being served, if there is one."""
+    from trovell.telemetry import current_request_id
+
+    return current_request_id()
 
 
 def _parse_chunking_overrides(
@@ -1009,6 +1343,8 @@ async def _ingest_in_slot(
     mime: str,
     chunking_mode: str,
     chunking_config: Optional[dict],
+    kb_id: Optional[str] = None,
+    meta=None,
 ) -> None:
     """The ingest itself, holding one concurrency slot.
 
@@ -1023,6 +1359,7 @@ async def _ingest_in_slot(
             run_ingestion, job_id, final_doc_id, file_bytes, filename, mime,
             parser, embedder, _get_db(), job_store,
             chunking_mode, chunking_config,
+            meta_store=meta, kb_id=kb_id,
         )
 
 
@@ -1054,6 +1391,8 @@ async def _ingest_under_deadline(
     mime: str,
     chunking_mode: str,
     chunking_config: Optional[dict],
+    kb_id: Optional[str] = None,
+    meta=None,
 ) -> None:
     """Run one ingest, bounded by INGEST_TIMEOUT_SECONDS.
 
@@ -1066,7 +1405,7 @@ async def _ingest_under_deadline(
     task = asyncio.ensure_future(
         _ingest_in_slot(
             job_id, final_doc_id, file_bytes, filename, mime,
-            chunking_mode, chunking_config,
+            chunking_mode, chunking_config, kb_id, meta,
         )
     )
     try:
@@ -1098,10 +1437,22 @@ async def _run_one_ingestion(
     doc_id: Optional[str],
     chunking_mode: str = DEFAULT_CHUNKING_MODE,
     chunking_config: Optional[dict] = None,
+    kb_id: Optional[str] = None,
+    retain_source: Optional[bool] = None,
 ) -> dict:
     """One file's worth of ingest, gated by the concurrency semaphore.
     Runs run_ingestion in a thread so the event loop isn't blocked while
-    PyMuPDF / Qdrant / Ollama do their blocking work."""
+    PyMuPDF / Qdrant / Ollama do their blocking work.
+
+    `kb_id` is the knowledge base the document belongs to. Every
+    document is in exactly one, and the chunks carry the tag — the
+    knowledge base is enforced by a filter over the chunks, not by a
+    label on the document.
+
+    `retain_source` decides whether the uploaded bytes are kept so
+    the document can be re-processed later without being uploaded
+    again. `None` means "use the configured default".
+    """
     # Belt-and-suspenders: the request handler checks Content-Length
     # before reading, but a client could lie about it. Verify the
     # actual byte count here against MAX_UPLOAD_BYTES (env-driven).
@@ -1111,10 +1462,26 @@ async def _run_one_ingestion(
     job_id = str(uuid.uuid4())
     final_doc_id = doc_id or str(uuid.uuid4())
     job_store.create(job_id, final_doc_id)
+    meta = _get_meta_store()
+    kb_id = kb_id or DEFAULT_KB_ID
+    if meta is not None:
+        # The document row is written *before* the ingest starts, so
+        # the document is visible — as pending — while it is being
+        # processed.
+        meta.create_document(
+            final_doc_id,
+            kb_id=kb_id,
+            filename=filename,
+            mime_type=mime,
+            size_bytes=len(file_bytes),
+            status="pending",
+            job_id=job_id,
+            source=_source_to_retain(file_bytes, retain_source),
+        )
     try:
         await _ingest_under_deadline(
             job_id, final_doc_id, file_bytes, filename, mime,
-            chunking_mode, chunking_config,
+            chunking_mode, chunking_config, kb_id, meta,
         )
     except HTTPException:
         raise
@@ -2385,3 +2752,14 @@ def retrieval_lab_ui():
     </body>
     </html>
     """
+
+
+# ---------------------------------------------------------------------------
+# The dashboard API.
+#
+# Included last, on purpose: a router mounted at the end cannot
+# shadow a route defined earlier, so the product's public API keeps
+# its paths whatever the dashboard grows.
+# ---------------------------------------------------------------------------
+
+app.include_router(dashboard_router)

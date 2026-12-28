@@ -314,6 +314,13 @@ _MANAGED_BY_RUNTIME: Dict[str, str] = {
     "DENSE_CONFIDENT_GAP": "float",
     "DENSE_MIN_SCORE": "float",
     "RETRIEVAL_LAB_MAX_SESSIONS": "int",
+    "META_DB_PATH": "str",
+    "DASHBOARD_ENABLED": "bool",
+    "RETAIN_SOURCE_BYTES": "bool",
+    "REQUEST_EVENTS_ENABLED": "bool",
+    "REQUEST_EVENTS_RETENTION_SECONDS": "int",
+    "API_KEY_MANAGEMENT_ENABLED": "bool",
+    "TROVELL_ALLOW_NETWORK": "bool",
 }
 
 # Keys whose values must never be echoed back to the terminal.
@@ -1570,11 +1577,22 @@ def serve(
     bind = host or env_str("TROVELL_BIND") or "127.0.0.1"
     _brand(f"serving on {bind}:{port}")
 
-    if not _is_loopback(bind) and not env_str("API_KEY"):
-        console.print(
-            f"[warn]The API is bound to {bind} with no API key — every "
-            "endpoint, including /ingest, is open to the network.[/]",
-        )
+    # Serving beyond this machine takes two things: an API key, so
+    # the endpoints are not open, and TROVELL_ALLOW_NETWORK=1, so the
+    # operator has said out loud that they meant it. Neither alone is
+    # enough, and the refusal happens here — before the server starts
+    # — rather than after it is already accepting traffic.
+    try:
+        from trovell.security import check_network_exposure
+
+        check_network_exposure(bind)
+    except RuntimeError as exc:
+        console.print(f"[red]refusing to start: {exc}[/]")
+        raise typer.Exit(code=1) from exc
+
+    # The server reads this too, so the Docker image — which runs
+    # uvicorn directly — makes the same decision.
+    os.environ.setdefault("TROVELL_BIND", bind)
 
     # `trovell` loads `.env` into the environment at import time, so
     # there is nothing to copy here — the FastAPI service sees exactly
@@ -1604,6 +1622,54 @@ def serve(
         # half-written document and a job row stuck in `running` happen.
         timeout_graceful_shutdown=grace,
     )
+
+
+@app.command()
+def reindex_documents(
+    force: bool = typer.Option(
+        False, "--force", help="Run the migration again even if it has already run."
+    ),
+) -> None:
+    """File every document in the corpus under a knowledge base.
+
+    A corpus ingested before knowledge bases existed has chunks with
+    no knowledge base, and a knowledge-base-scoped search cannot
+    find them. This files them under the default knowledge base and
+    re-tags the chunks themselves, so "not in any knowledge base"
+    stops being a state the corpus can be in.
+
+    The server runs this automatically on startup; this command is
+    for running it by hand, and for the case where the server was
+    already running when the corpus was upgraded.
+    """
+    from trovell.adapters import build_store
+    from trovell.config import data_path
+    from trovell.meta_store import MetaStore
+    from trovell.migration import migrate_legacy_corpus
+
+    meta_store = MetaStore(db_path=str(data_path("META_DB_PATH", "trovell_meta.db")))
+    try:
+        db = build_store()
+        try:
+            report = migrate_legacy_corpus(db, meta_store, force=force)
+        finally:
+            close = getattr(db, "close", None)
+            if callable(close):
+                close()
+    finally:
+        meta_store.close()
+
+    if not report.get("ran"):
+        console.print(
+            "[dim]the corpus has already been migrated; nothing to do.[/]"
+        )
+        return
+    console.print(
+        f"filed {report['documents']} document(s) "
+        f"({report['chunks']} chunk(s)) under the default knowledge base"
+    )
+    for error in report.get("errors", []):
+        console.print(f"[warn]{error}[/]")
 
 
 @app.command()

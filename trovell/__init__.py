@@ -40,4 +40,20 @@ from trovell.config import load_env_file as _load_env_file
 
 _load_env_file()
 
-__all__ = ["__version__"]
+__all__ = ["__version__", "Client", "TrovellAPIError"]
+
+
+def __getattr__(name: str):
+    """Resolve the HTTP client lazily.
+
+    `import trovell` must not pull in `httpx`: the package goes out of
+    its way to keep the heavy dependencies (the Qdrant client, the
+    Postgres pool) out of the import path, and `httpx` belongs in the
+    same category. The lazy `__getattr__` means `from trovell import
+    Client` works while a plain `import trovell` stays light.
+    """
+    if name in ("Client", "TrovellAPIError"):
+        from trovell.client import Client, TrovellAPIError
+
+        return {"Client": Client, "TrovellAPIError": TrovellAPIError}[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

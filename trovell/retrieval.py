@@ -42,6 +42,14 @@ import logging
 from typing import Any, Dict, List, Optional, Sequence
 
 from trovell.config import env_float
+from trovell.filters import ChunkFilter
+from trovell.telemetry import (
+    STAGE_BM25,
+    STAGE_PARENT_RESOLVE,
+    STAGE_RERANK,
+    STAGE_VECTOR_SEARCH,
+    span as telemetry_span,
+)
 
 log = logging.getLogger("ingest.retrieval")
 
@@ -189,6 +197,40 @@ def _is_cjk_query(query_text: str) -> bool:
     return contains_cjk(query_text)
 
 
+def _search_with_filter(
+    db,
+    query_vector: List[float],
+    top_k: int,
+    score_threshold: Optional[float],
+    chunk_filter: Optional[ChunkFilter] = None,
+    children_only: bool = False,
+) -> List[Dict[str, Any]]:
+    """Fetch candidates, with the filter pushed into the store.
+
+    A store adapter that does not accept a `filter` argument — one
+    written before the protocol grew it — raises `TypeError`. Rather
+    than break every out-of-tree adapter, the call falls back to the
+    unfiltered fetch and filters the candidates in Python. The fallback
+    is less precise than a pushed-down filter (it can only see the
+    candidates it fetched), but it returns the right *documents*, and
+    a store that has not been taught the filter is a store where the
+    knowledge base is not enforced at the source anyway.
+    """
+    method = db.search_children if children_only else db.search
+    if chunk_filter is None or chunk_filter.is_empty():
+        return method(query_vector, top_k=top_k, score_threshold=score_threshold)
+    try:
+        return method(
+            query_vector,
+            top_k=top_k,
+            score_threshold=score_threshold,
+            filter=chunk_filter,
+        )
+    except TypeError:
+        hits = method(query_vector, top_k=top_k, score_threshold=score_threshold)
+        return [h for h in hits if chunk_filter.matches(h)]
+
+
 def retrieve_and_rerank(
     db,
     query_vector: List[float],
@@ -202,6 +244,7 @@ def retrieve_and_rerank(
     bm25_index: Optional[Any] = None,
     bm25_candidate_k: Optional[int] = None,
     stats: Optional[Dict[str, Any]] = None,
+    chunk_filter: Optional[ChunkFilter] = None,
 ) -> List[Dict[str, Any]]:
     """Unified retrieval + rerank + parent-child resolution.
 
@@ -283,14 +326,29 @@ def retrieve_and_rerank(
         cand_k = top_k * mult if is_v1 else top_k
 
     # Step 1 — wide candidate fetch.
-    if is_v1:
-        raw_candidates = db.search_children(
-            query_vector, top_k=cand_k, score_threshold=score_threshold,
+    #
+    # The filter is passed into the store, not applied to the results
+    # afterwards. A post-filter over an over-fetch would return
+    # nothing for a selective filter — a knowledge base holding one
+    # percent of the corpus never appears in the unfiltered
+    # neighbours — and would silently break the isolation the caller
+    # asked for.
+    with telemetry_span(
+        STAGE_VECTOR_SEARCH,
+        top_k=cand_k,
+        backend=type(db).__name__,
+        filtered=bool(chunk_filter is not None and not chunk_filter.is_empty()),
+        children_only=is_v1,
+    ) as search_span:
+        raw_candidates = _search_with_filter(
+            db,
+            query_vector,
+            top_k=cand_k,
+            score_threshold=score_threshold,
+            chunk_filter=chunk_filter,
+            children_only=is_v1,
         )
-    else:
-        raw_candidates = db.search(
-            query_vector, top_k=cand_k, score_threshold=score_threshold,
-        )
+    search_span.attributes["candidates"] = len(raw_candidates)
     if not raw_candidates and bm25_index is None:
         return []
 
@@ -346,11 +404,16 @@ def retrieve_and_rerank(
         if should_consult:
             bm25_top = bm25_candidate_k or cand_k
             try:
-                fused = _hybrid_fuse(
-                    raw_candidates, bm25_index, query_text, top_k=cand_k,
-                    sparse_top_k=bm25_top,
-                    score_threshold=score_threshold,
-                )
+                with telemetry_span(
+                    STAGE_BM25, sparse_top_k=bm25_top
+                ) as bm25_span:
+                    fused = _hybrid_fuse(
+                        raw_candidates, bm25_index, query_text, top_k=cand_k,
+                        sparse_top_k=bm25_top,
+                        score_threshold=score_threshold,
+                        chunk_filter=chunk_filter,
+                    )
+                bm25_span.attributes["fused"] = len(fused)
                 raw_candidates = fused
                 # The fusion ran. It may still have returned the dense
                 # list unchanged (the sparse ranker matched nothing),
@@ -378,9 +441,13 @@ def retrieve_and_rerank(
     # the caller needs to be able to say so rather than report that
     # reranking happened.
     if reranker is not None:
-        hits, reranked = _apply_rerank(
-            query_text, raw_candidates, reranker,
-        )
+        with telemetry_span(
+            STAGE_RERANK, candidates=len(raw_candidates)
+        ) as rerank_span:
+            hits, reranked = _apply_rerank(
+                query_text, raw_candidates, reranker,
+            )
+        rerank_span.attributes["reranked"] = bool(reranked)
     else:
         hits, reranked = raw_candidates, False
 
@@ -394,7 +461,11 @@ def retrieve_and_rerank(
 
     # Step 4 — parent resolution (v1 only). Batched single call.
     if is_v1:
-        hits = _resolve_parents(db, hits)
+        with telemetry_span(STAGE_PARENT_RESOLVE, hits=len(hits)) as parent_span:
+            hits = _resolve_parents(db, hits, chunk_filter=chunk_filter)
+        parent_span.attributes["parents"] = sum(
+            1 for h in hits if h.get("parent_text")
+        )
 
     # Step 5 — the caller asked for top_k results.
     #
@@ -479,6 +550,7 @@ def _hybrid_fuse(
     top_k: int,
     sparse_top_k: int,
     score_threshold: Optional[float] = None,
+    chunk_filter: Optional[ChunkFilter] = None,
 ) -> List[Dict[str, Any]]:
     """Reciprocal Rank Fusion of dense + BM25 candidate lists.
 
@@ -537,6 +609,19 @@ def _hybrid_fuse(
         if hasattr(bm25_index, "search_with_meta")
         else [(d, s, {}) for d, s in (bm25_index.search(query_text, top_k=sparse_top_k) or [])]
     ) or []
+
+    # The sparse side is filtered too. The BM25 index is in RAM over
+    # the whole corpus, so filtering its result list is exact — the
+    # rows are already ranked, and dropping the non-matching ones
+    # leaves the true filtered ranking. Without this, a
+    # knowledge-base-scoped search would surface chunks from other
+    # knowledge bases that BM25 ranked highly.
+    if chunk_filter is not None and not chunk_filter.is_empty():
+        sparse_results = [
+            (cid, score, meta)
+            for (cid, score, meta) in sparse_results
+            if chunk_filter.matches(meta or {})
+        ]
 
     # Map chunk_id -> dense hit (for payload lookup). We index by
     # chunk_id (not Qdrant point id) because that's the same key
@@ -614,6 +699,7 @@ def _hybrid_fuse(
                     "is_parent": bm25_meta.get("is_parent", False),
                     "parent_id": bm25_meta.get("parent_id"),
                     "chunking_strategy": bm25_meta.get("chunking_strategy", ""),
+                    "kb_id": bm25_meta.get("kb_id"),
                 }
             fused[cid] = {
                 **base,
@@ -766,10 +852,17 @@ def _dedup_by_parent(hits, top_k):
     return combined[:top_k]
 
 
-def _resolve_parents(db, hits):
+def _resolve_parents(db, hits, chunk_filter: Optional[ChunkFilter] = None):
     """Attach parent_text / parent_page_number / parent_section_path
     to each hit via a single batched retrieve_parents call. Hits
-    without parent_id (or whose parent was deleted) carry None."""
+    without parent_id (or whose parent was deleted) carry None.
+
+    A parent that does not satisfy the filter does not get attached.
+    A parent and its children are always in the same document, so
+    this should never fire — but "should never" is not a guarantee,
+    and a parent body from outside the requested knowledge base would
+    be a leak of exactly the thing the filter exists to prevent.
+    """
     parent_ids = [h.get("parent_id") for h in hits if h.get("parent_id")]
     parent_map: Dict[str, Dict[str, Any]] = {}
     if parent_ids and hasattr(db, "retrieve_parents"):
@@ -784,6 +877,15 @@ def _resolve_parents(db, hits):
     for h in hits:
         pid = h.get("parent_id")
         p = (parent_map.get(pid) if pid else None) or {}
+        if p and chunk_filter is not None and not chunk_filter.is_empty():
+            if not chunk_filter.matches({
+                "kb_id": p.get("kb_id"),
+                "doc_id": p.get("doc_id", h.get("doc_id", "")),
+                "element_type": p.get("element_type", ""),
+                "chunking_strategy": p.get("chunking_strategy", ""),
+                "page_number": p.get("page_number"),
+            }):
+                p = {}
         out.append({
             "id": h.get("id"),
             "score": float(h.get("score", 0.0)),
@@ -803,6 +905,7 @@ def _resolve_parents(db, hits):
             "parent_page_number": p.get("page_number"),
             "parent_section_path": p.get("section_path") or [],
             "chunking_strategy": h.get("chunking_strategy", ""),
+            "kb_id": h.get("kb_id"),
         })
     return out
 
@@ -828,6 +931,7 @@ def _with_v0_parent_defaults(h):
         "parent_page_number": None,
         "parent_section_path": [],
         "chunking_strategy": h.get("chunking_strategy", ""),
+        "kb_id": h.get("kb_id"),
     }
 
 

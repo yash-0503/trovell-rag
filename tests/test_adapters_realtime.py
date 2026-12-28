@@ -181,6 +181,8 @@ class TestQdrantSearchV0Path:
                 "parent_id": None,
                 # Empty for corpora ingested before the field existed.
                 "chunking_strategy": "",
+                # None for a point written before knowledge bases existed.
+                "kb_id": None,
             }
         ]
 
@@ -483,6 +485,10 @@ class TestQdrantSchemaVersionEdges:
 
         Without it Qdrant scans the whole collection to answer the
         probe — measured at 264 ms for 500k points.
+
+        `ensure_collection` creates more than one index: `doc_id` and
+        `kb_id` are the fields a filtered search filters on, and
+        without an index a Qdrant filter is a collection scan.
         """
         adapter, client = _make_qdrant_adapter()
         client.collection_exists.return_value = True
@@ -490,9 +496,15 @@ class TestQdrantSchemaVersionEdges:
             config=MagicMock(params=MagicMock(vectors=MagicMock(size=4)))
         )
         adapter.ensure_collection("documents", 4)
-        kwargs = client.create_payload_index.call_args.kwargs
-        assert kwargs["collection_name"] == "documents"
-        assert kwargs["field_name"] == "schema_version"
+        created = {
+            call.kwargs["field_name"]
+            for call in client.create_payload_index.call_args_list
+        }
+        assert "schema_version" in created
+        assert "doc_id" in created
+        assert "kb_id" in created
+        for call in client.create_payload_index.call_args_list:
+            assert call.kwargs["collection_name"] == "documents"
 
 
 # ---------------------------------------------------------------------------
@@ -569,6 +581,8 @@ class TestPgVectorSearchSQLComposition:
                 "parent_id": None,
                 # Empty for corpora ingested before the field existed.
                 "chunking_strategy": "",
+                # None for a row written before knowledge bases existed.
+                "kb_id": None,
             }
         ]
 

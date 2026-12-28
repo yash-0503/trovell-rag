@@ -81,6 +81,7 @@ def build_bm25_index(chunks: List[Dict[str, Any]]):
                 "is_parent": bool(chunk.get("is_parent", False)),
                 "parent_id": chunk.get("parent_id"),
                 "chunking_strategy": chunk.get("chunking_strategy", ""),
+                "kb_id": chunk.get("kb_id"),
             },
         )
     return index

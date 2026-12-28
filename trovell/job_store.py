@@ -123,6 +123,8 @@ _UPDATABLE_COLUMNS = frozenset({
     "skipped_elements",
     "skipped_reasons",
     "next_attempt_at",
+    "request_id",
+    "filename",
 })
 
 
@@ -167,7 +169,9 @@ class JobStore:
                 ocr_failures INTEGER DEFAULT 0,
                 skipped_elements INTEGER DEFAULT 0,
                 skipped_reasons TEXT,
-                next_attempt_at REAL
+                next_attempt_at REAL,
+                request_id   TEXT,
+                filename     TEXT
             )
             """
         )
@@ -207,6 +211,8 @@ class JobStore:
             ("skipped_elements", "INTEGER"),
             ("skipped_reasons", "TEXT"),
             ("next_attempt_at", "REAL"),
+            ("request_id", "TEXT"),
+            ("filename", "TEXT"),
         ):
             if column not in existing:
                 self._conn.execute(f"ALTER TABLE jobs ADD COLUMN {column} {decl}")
@@ -464,13 +470,47 @@ class JobStore:
             return None
         return self._row_to_dict(row)
 
-    def list_jobs(self, limit: int = 50) -> List[dict]:
-        """Most recent jobs first. Used by `trovell doctor` / the CLI."""
+    def list_jobs(self, limit: int = 50, offset: int = 0,
+                  status: Optional[str] = None,
+                  doc_id: Optional[str] = None) -> List[dict]:
+        """Most recent jobs first. Used by `trovell doctor` / the CLI.
+
+        The filters are additive: the existing callers pass a limit and
+        nothing else, and get exactly what they got before.
+        """
+        clauses = []
+        params: List[Any] = []
+        if status:
+            clauses.append("status = ?")
+            params.append(status)
+        if doc_id:
+            clauses.append("doc_id = ?")
+            params.append(doc_id)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?", (limit,)
+                f"SELECT * FROM jobs{where} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                (*params, limit, offset),
             ).fetchall()
         return [self._row_to_dict(row) for row in rows]
+
+    def count_jobs(self, status: Optional[str] = None,
+                   doc_id: Optional[str] = None) -> int:
+        """How many jobs match the same filters `list_jobs` takes."""
+        clauses = []
+        params: List[Any] = []
+        if status:
+            clauses.append("status = ?")
+            params.append(status)
+        if doc_id:
+            clauses.append("doc_id = ?")
+            params.append(doc_id)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self._lock:
+            row = self._conn.execute(
+                f"SELECT COUNT(*) FROM jobs{where}", tuple(params)
+            ).fetchone()
+        return int(row[0]) if row else 0
 
     @staticmethod
     def _row_to_dict(row: sqlite3.Row) -> dict:
@@ -496,6 +536,14 @@ class JobStore:
             "next_attempt_at": (
                 row["next_attempt_at"] if "next_attempt_at" in row.keys() else None
             ),
+            "claimed_at": (row["claimed_at"] if "claimed_at" in row.keys() else None),
+            # The HTTP request this job belongs to, so the dashboard
+            # can open the request and see the job in it.
+            "request_id": (row["request_id"] if "request_id" in row.keys() else None),
+            # The uploaded file's name. The payload is nulled on
+            # completion, so without this column the name is gone by
+            # the time anyone would want to read it.
+            "filename": (row["filename"] if "filename" in row.keys() else None),
         }
 
     def close(self) -> None:

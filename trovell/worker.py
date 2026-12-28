@@ -138,6 +138,19 @@ def _build_db():
     return build_store()
 
 
+def _build_meta_store():
+    """The metadata store — knowledge bases, documents, request events.
+
+    The worker is a separate process from the API, so it opens the
+    metadata file itself. It has to be the same file: the API reads
+    the document rows the worker writes, and both resolve the path
+    through `data_path` so they cannot disagree.
+    """
+    from trovell.meta_store import MetaStore
+
+    return MetaStore(db_path=str(data_path("META_DB_PATH", "trovell_meta.db")))
+
+
 def _build_job_store():
     # SQLite only. The job store is a single file; run several workers
     # against the same one by putting it on a shared volume. (It used
@@ -243,7 +256,8 @@ def _dependency_failure_handler(job: dict, job_store):
     return handle
 
 
-def _process_one(job: dict, parser, vision, ocr_adapter, embedder, db, job_store) -> None:
+def _process_one(job: dict, parser, vision, ocr_adapter, embedder, db, job_store,
+                 meta_store=None) -> None:
     """Run one claimed job end-to-end. Updates job status on success/failure.
     The job is already status='running' (set by claim_next)."""
     job_id = job["job_id"]
@@ -255,6 +269,8 @@ def _process_one(job: dict, parser, vision, ocr_adapter, embedder, db, job_store
     #   filename:        str,
     #   mime:            str,  libmagic-detected or "application/octet-stream"
     #   ocr_override:    bool | None,
+    #   kb_id:          str | None,   the knowledge base the document belongs to
+    #   request_id:     str | None,   the HTTP request that queued the job
     try:
         file_bytes = base64.b64decode(payload["file_bytes_b64"])
     except (KeyError, TypeError, ValueError) as exc:
@@ -270,6 +286,14 @@ def _process_one(job: dict, parser, vision, ocr_adapter, embedder, db, job_store
     # takes the default rather than an arbitrary one.
     chunking_mode = payload.get("chunking_mode") or DEFAULT_CHUNKING_MODE
     chunking_config = payload.get("chunking_config")
+    # The knowledge base the document belongs to. A payload that
+    # predates knowledge bases carries none, and the document lands in
+    # the default one.
+    kb_id = payload.get("kb_id")
+    # The request id of the HTTP call that queued this job, so the
+    # dashboard can open one request and see the enqueue and the
+    # worker's own spans under one id.
+    request_id = payload.get("request_id") or job.get("request_id")
 
     try:
         parser_for_this_call = _build_parser_for_call(parser, vision, ocr_adapter, ocr_override)
@@ -299,6 +323,9 @@ def _process_one(job: dict, parser, vision, ocr_adapter, embedder, db, job_store
             parser_for_this_call, embedder, db, job_store,
             chunking_mode=chunking_mode, chunking_config=chunking_config,
             on_dependency_failure=_dependency_failure_handler(job, job_store),
+            meta_store=meta_store,
+            kb_id=kb_id,
+            request_id=request_id,
         )
         log.info("job %s: complete", job_id)
     except TimeoutError:
@@ -329,6 +356,8 @@ def main() -> int:
     embedder = _build_embedder()
     db = _build_db()
     job_store = _build_job_store()
+    meta_store = _build_meta_store()
+    meta_store.ensure_default_kb()
 
     if not db.health():
         log.error("vector DB unhealthy at startup; exiting")
@@ -371,7 +400,9 @@ def main() -> int:
 
         # Got a job — reset backoff so the next empty poll reacts fast.
         backoff = POLL_BASE
-        _process_one(job, parser, vision, ocr_adapter, embedder, db, job_store)
+        _process_one(
+            job, parser, vision, ocr_adapter, embedder, db, job_store, meta_store
+        )
 
         # Housekeeping: the job rows are a record of what happened, but
         # the payloads in them were the user's documents.
@@ -381,6 +412,7 @@ def main() -> int:
 
     log.info("worker %s shutting down cleanly", WORKER_ID)
     job_store.close()
+    meta_store.close()
     return 0
 
 

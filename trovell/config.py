@@ -192,6 +192,33 @@ DEFAULTS: Dict[str, str] = {
     "ALLOWED_MIME_TYPES": "",
     "ALLOW_CHUNKED_UPLOADS": "0",
     "CORS_ALLOW_ORIGINS": "",
+    # Serving on a non-loopback address is a deliberate act, not a
+    # default. Both of these must be true for the server to accept
+    # non-local traffic: an API key, so the endpoints are not open,
+    # and this switch, so the operator has said so out loud.
+    "TROVELL_ALLOW_NETWORK": "0",
+    # -- dashboard / metadata ----------------------------------------------
+    # The metadata store: knowledge bases, documents, request events.
+    # It is a separate file from the job queue because the two have
+    # opposite lifetimes — the queue forgets, the dashboard must not.
+    "META_DB_PATH": "trovell_meta.db",
+    # Serve the developer dashboard at /dashboard when its assets are
+    # present in the package.
+    "DASHBOARD_ENABLED": "1",
+    # Keep the uploaded document's bytes so it can be reprocessed
+    # without a re-upload. Off means the only way to re-chunk a
+    # document is to upload the file again.
+    "RETAIN_SOURCE_BYTES": "1",
+    # -- observability -----------------------------------------------------
+    # Record per-stage timings (parse, chunk, embed, search) so the
+    # dashboard can show what the pipeline actually did.
+    "REQUEST_EVENTS_ENABLED": "1",
+    # How long a recorded event is kept.
+    "REQUEST_EVENTS_RETENTION_SECONDS": "604800",
+    # Whether API keys can be created and revoked from the dashboard.
+    # Off by default: a dashboard key that can mint keys is a way to
+    # grant yourself a permanent one.
+    "API_KEY_MANAGEMENT_ENABLED": "0",
     # -- jobs / worker -----------------------------------------------------
     "JOB_DB_PATH": "jobs.db",
     "JOB_STALE_SECONDS": "1800",
@@ -552,6 +579,17 @@ class Settings:
     allowed_mime_types: str = ""
     allow_chunked_uploads: bool = False
     cors_allow_origins: str = ""
+    allow_network: bool = False
+
+    # dashboard / metadata
+    meta_db_path: str = "trovell_meta.db"
+    dashboard_enabled: bool = True
+    retain_source_bytes: bool = True
+
+    # observability
+    request_events_enabled: bool = True
+    request_events_retention_seconds: int = 604800
+    api_key_management_enabled: bool = False
 
     # jobs / worker
     job_db_path: str = "jobs.db"
@@ -610,6 +648,13 @@ def get_settings() -> Settings:
         allowed_mime_types=allowed_mime,
         allow_chunked_uploads=env_bool("ALLOW_CHUNKED_UPLOADS"),
         cors_allow_origins=env_str("CORS_ALLOW_ORIGINS"),
+        allow_network=env_bool("TROVELL_ALLOW_NETWORK"),
+        meta_db_path=env_str("META_DB_PATH"),
+        dashboard_enabled=env_bool("DASHBOARD_ENABLED"),
+        retain_source_bytes=env_bool("RETAIN_SOURCE_BYTES"),
+        request_events_enabled=env_bool("REQUEST_EVENTS_ENABLED"),
+        request_events_retention_seconds=env_int("REQUEST_EVENTS_RETENTION_SECONDS"),
+        api_key_management_enabled=env_bool("API_KEY_MANAGEMENT_ENABLED"),
         job_db_path=env_str("JOB_DB_PATH"),
         job_stale_seconds=env_int("JOB_STALE_SECONDS"),
         ingest_concurrency=env_int("INGEST_CONCURRENCY"),

@@ -100,3 +100,66 @@ def test_readme_rerank_backend_default_matches_config():
             f"README says RERANK_BACKEND defaults to {documented!r}; "
             f"the code default is {actual!r}"
         )
+
+
+# Every setting has to be documented *somewhere* a reader looks: the
+# README's configuration table for the common ones, and `.env.example`
+# for the full list. The README says so — "The full list, with
+# comments, is in `.env.example`" — so the rule is the union of the
+# two, not either one alone.
+#
+# A setting that is in neither is a setting nobody can find, which is
+# how a default gets rediscovered the hard way.
+ENV_EXAMPLE = REPO_ROOT / ".env.example"
+
+
+def _documented_variables(text: str) -> set[str]:
+    """The env var names a file mentions."""
+    found = set()
+    for line in text.splitlines():
+        match = re.match(r"\s*#?\s*([A-Z][A-Z0-9_]*)\s*=", line)
+        if match:
+            found.add(match.group(1))
+    return found
+
+
+def test_every_setting_is_documented_somewhere():
+    """No setting may be missing from both documentation files."""
+    documented = _documented_variables(README.read_text(encoding="utf-8"))
+    documented |= _documented_variables(ENV_EXAMPLE.read_text(encoding="utf-8"))
+
+    missing = sorted(key for key in DEFAULTS if key not in documented)
+    assert not missing, (
+        "these settings are documented in neither README.md nor "
+        ".env.example: " + ", ".join(missing)
+    )
+
+
+def test_every_new_setting_is_in_the_readme_configuration_table():
+    """The settings this feature added, in the README's own table.
+
+    The README's table is the short list — the one a reader reads —
+    so the settings that change how the service behaves belong in it
+    rather than only in `.env.example`.
+    """
+    rows = _table_rows("Variable")
+    documented = {row[0].strip("`").strip() for row in rows}
+    documented |= {
+        part.strip()
+        for cell in documented
+        for part in cell.split("/")
+    }
+
+    expected = (
+        "TROVELL_ALLOW_NETWORK",
+        "META_DB_PATH",
+        "DASHBOARD_ENABLED",
+        "RETAIN_SOURCE_BYTES",
+        "REQUEST_EVENTS_ENABLED",
+        "REQUEST_EVENTS_RETENTION_SECONDS",
+        "API_KEY_MANAGEMENT_ENABLED",
+    )
+    missing = [key for key in expected if key not in documented]
+    assert not missing, (
+        "README's configuration table omits: " + ", ".join(missing)
+    )

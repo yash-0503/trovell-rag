@@ -25,6 +25,7 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
+from .filters import ChunkFilter
 from .models import source_fields, source_section_index
 
 __all__ = ["SqliteAdapter"]
@@ -63,7 +64,8 @@ CREATE TABLE IF NOT EXISTS chunks (
     element_type  TEXT,
     is_parent     INTEGER DEFAULT 0,
     page_number   INTEGER,
-    section_path  TEXT
+    section_path  TEXT,
+    kb_id         TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_chunks_doc ON chunks(doc_id);
 """
@@ -81,6 +83,7 @@ _MIGRATED_COLUMNS = (
     ("is_parent", "INTEGER DEFAULT 0"),
     ("page_number", "INTEGER"),
     ("section_path", "TEXT"),
+    ("kb_id", "TEXT"),
 )
 
 
@@ -247,6 +250,7 @@ class SqliteAdapter:
             conn.executescript(_SCHEMA)
             self._migrate(conn)
             self._ensure_schema_version_index(conn)
+            self._ensure_kb_index(conn)
             conn.commit()
             self._schema_ready = True
 
@@ -271,6 +275,27 @@ class SqliteAdapter:
                 conn.execute(f"ALTER TABLE chunks ADD COLUMN {name} {decl}")
             except sqlite3.Error:
                 pass
+
+    @staticmethod
+    def _ensure_kb_index(conn: sqlite3.Connection) -> None:
+        """Index the knowledge base column.
+
+        A knowledge-base-scoped search filters on this column, and
+        without an index every scoped search is a full scan of the
+        corpus — which on a large corpus is the difference between a
+        filter and no filter at all.
+
+        Created here rather than in `_SCHEMA` for the same reason the
+        schema-version index is: `_SCHEMA` runs before the column
+        migration, so on an existing file the column does not exist
+        yet and creating the index would fail the whole script.
+        """
+        try:
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_kb ON chunks(kb_id)")
+        except sqlite3.Error:
+            # A read-only corpus, or a SQLite without the column. The
+            # search degrades to a scan; it does not break.
+            pass
 
     @staticmethod
     def _ensure_schema_version_index(conn: sqlite3.Connection) -> None:
@@ -298,6 +323,54 @@ class SqliteAdapter:
             # A read-only corpus, or a SQLite too old for expression
             # indexes. The probe degrades to a scan; it does not break.
             pass
+
+    def list_document_chunks(
+        self, doc_id: str, limit: int = 50, offset: int = 0
+    ) -> List[Dict[str, Any]]:
+        """One document's chunks, in the `list_chunks` shape.
+
+        `list_chunks` is a full corpus read — it exists to build the
+        lexical index. Reading one document's chunks through it would
+        pull the whole corpus into memory to show one page of one
+        document, so this asks the index instead.
+        """
+        conn = self._connect()
+        rows = conn.execute(
+            "SELECT chunk_id, doc_id, text, payload, element_type, is_parent,"
+            " page_number, section_path, kb_id FROM chunks WHERE doc_id = ?"
+            " ORDER BY chunk_id LIMIT ? OFFSET ?",
+            (doc_id, limit, offset),
+        ).fetchall()
+        out: List[Dict[str, Any]] = []
+        for row in rows:
+            payload = _safe_json(row["payload"])
+            page_number, section_path = source_fields(payload)
+            section_index = source_section_index(payload)
+            stored_section = _decode_section_path(row["section_path"])
+            out.append({
+                "chunk_id": row["chunk_id"],
+                "doc_id": row["doc_id"] or "",
+                "text": row["text"] or "",
+                "filename": ((payload.get("source") or {}).get("file_name") or ""),
+                "page_number": (
+                    row["page_number"] if row["page_number"] is not None else page_number
+                ),
+                "section_index": section_index,
+                "section_path": stored_section or section_path,
+                "element_type": row["element_type"] or payload.get("element_type", ""),
+                "is_parent": bool(row["is_parent"]),
+                "parent_id": payload.get("parent_id"),
+                "chunking_strategy": payload.get("chunking_strategy", ""),
+                "kb_id": row["kb_id"],
+            })
+        return out
+
+    def count_document_chunks(self, doc_id: str) -> int:
+        conn = self._connect()
+        row = conn.execute(
+            "SELECT COUNT(*) FROM chunks WHERE doc_id = ?", (doc_id,)
+        ).fetchone()
+        return int(row[0]) if row else 0
 
     def close(self) -> None:
         """Close every connection this store has opened.
@@ -412,8 +485,8 @@ class SqliteAdapter:
             conn.executemany(
                 "INSERT OR REPLACE INTO chunks"
                 "(chunk_id, doc_id, ingest_run_id, text, dim, vector, payload,"
-                " element_type, is_parent, page_number, section_path)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " element_type, is_parent, page_number, section_path, kb_id)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 rows,
             )
             self._bump_corpus_version(conn)
@@ -457,6 +530,7 @@ class SqliteAdapter:
             1 if payload.get("is_parent") else 0,
             page_number,
             json.dumps(list(section_path), ensure_ascii=False),
+            payload.get("kb_id"),
         )
 
     def delete_stale_chunks(self, doc_id: str, current_run_id: str) -> None:
@@ -516,8 +590,8 @@ class SqliteAdapter:
                     conn.executemany(
                         "INSERT OR REPLACE INTO chunks"
                         "(chunk_id, doc_id, ingest_run_id, text, dim, vector, payload,"
-                        " element_type, is_parent, page_number, section_path)"
-                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        " element_type, is_parent, page_number, section_path, kb_id)"
+                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         rows,
                     )
                 self._bump_corpus_version(conn)
@@ -543,18 +617,20 @@ class SqliteAdapter:
         query_vector: List[float],
         top_k: int = 5,
         score_threshold: Optional[float] = None,
+        filter: Optional["ChunkFilter"] = None,
     ) -> List[Dict[str, Any]]:
         """Flat v0 path: every chunk, scored, best first."""
-        return self._search(query_vector, top_k, score_threshold, children_only=False)
+        return self._search(query_vector, top_k, score_threshold, children_only=False, filter=filter)
 
     def search_children(
         self,
         query_vector: List[float],
         top_k: int = 5,
         score_threshold: Optional[float] = None,
+        filter: Optional["ChunkFilter"] = None,
     ) -> List[Dict[str, Any]]:
         """v1 path: children only; parents are excluded."""
-        return self._search(query_vector, top_k, score_threshold, children_only=True)
+        return self._search(query_vector, top_k, score_threshold, children_only=True, filter=filter)
 
     def _load_corpus(self):
         """The stored corpus as one matrix, loaded once.
@@ -580,7 +656,7 @@ class SqliteAdapter:
         # `json.loads` on every row 95% of the query time.
         rows = conn.execute(
             "SELECT chunk_id, doc_id, text, dim, vector, payload, element_type,"
-            " is_parent, page_number, section_path FROM chunks"
+            " is_parent, page_number, section_path, kb_id FROM chunks"
         ).fetchall()
         if not rows:
             self._corpus_cache = ([], np.zeros((0, 0), dtype=np.float32))
@@ -594,9 +670,16 @@ class SqliteAdapter:
         # every query, but still counted by `count_chunks`.
         dim = self._collection_dim()
         usable = [row for row in rows if dim is None or int(row["dim"] or 0) == dim]
-        if not usable:
+        if not usable or dim is None:
+            # Either no row matched the collection's dimension, or the
+            # collection never recorded one. `ensure_collection` writes
+            # it, so the second case means the store was used without
+            # being set up — and the rows' own dimension is then the
+            # only reference there is. Taking it beats reshaping into
+            # a None, which is what this used to do: a crash in the
+            # search path, on the hottest path there is.
             usable = rows
-            dim = int(usable[0]["dim"] or 0)
+            dim = int(usable[0]["dim"] or 0) if usable else 0
         buffer = b"".join(row["vector"] for row in usable)
         matrix = np.frombuffer(buffer, dtype=np.float32).reshape(len(usable), dim)
         self._corpus_cache = (usable, matrix)
@@ -685,7 +768,7 @@ class SqliteAdapter:
         conn = self._connect()
         rows = conn.execute(
             "SELECT chunk_id, doc_id, text, payload, element_type, is_parent,"
-            " page_number, section_path FROM chunks"
+            " page_number, section_path, kb_id FROM chunks"
         ).fetchall()
         out: List[Dict[str, Any]] = []
         for row in rows:
@@ -697,6 +780,7 @@ class SqliteAdapter:
                 "chunk_id": row["chunk_id"],
                 "doc_id": row["doc_id"] or "",
                 "text": row["text"] or "",
+                "filename": ((payload.get("source") or {}).get("file_name") or ""),
                 "page_number": (
                     row["page_number"] if row["page_number"] is not None else page_number
                 ),
@@ -706,6 +790,7 @@ class SqliteAdapter:
                 "is_parent": bool(row["is_parent"]),
                 "parent_id": payload.get("parent_id"),
                 "chunking_strategy": payload.get("chunking_strategy", ""),
+                "kb_id": row["kb_id"],
             })
         return out
 
@@ -716,6 +801,7 @@ class SqliteAdapter:
         top_k: int,
         score_threshold: Optional[float],
         children_only: bool,
+        filter: Optional["ChunkFilter"] = None,
     ) -> List[Dict[str, Any]]:
         import numpy as np
 
@@ -780,6 +866,23 @@ class SqliteAdapter:
             if not section_path:
                 section_path = payload_section
             element_type = row["element_type"] or payload.get("element_type", "")
+            # The filter is applied *here*, during selection, rather
+            # than after the cut. The store scores the whole corpus
+            # with one matrix product and then selects, so a filter
+            # costs one comparison per row and loses nothing: the rows
+            # are already in score order, so the first `limit` matching
+            # rows are the true filtered top-k. Filtering after an
+            # over-fetch would not be — a small knowledge base inside a
+            # large corpus would return nothing.
+            if filter is not None and not filter.is_empty():
+                if not filter.matches({
+                    "kb_id": row["kb_id"],
+                    "doc_id": row["doc_id"] or "",
+                    "element_type": element_type,
+                    "chunking_strategy": payload.get("chunking_strategy", ""),
+                    "page_number": page_number,
+                }):
+                    continue
             scored.append({
                 "id": row["chunk_id"],
                 "score": score,
@@ -793,6 +896,7 @@ class SqliteAdapter:
                 "is_parent": bool(row["is_parent"]),
                 "parent_id": payload.get("parent_id"),
                 "chunking_strategy": payload.get("chunking_strategy", ""),
+                "kb_id": row["kb_id"],
             })
             if len(scored) >= limit:
                 break
@@ -812,7 +916,7 @@ class SqliteAdapter:
         # payload returned "" for every parent. The payload is kept as
         # a fallback for a row written before the column existed.
         rows = conn.execute(
-            f"SELECT chunk_id, text, payload FROM chunks WHERE chunk_id IN ({placeholders})",
+            f"SELECT chunk_id, text, payload, kb_id FROM chunks WHERE chunk_id IN ({placeholders})",
             list(parent_ids),
         ).fetchall()
         parents: Dict[str, Dict[str, Any]] = {}
@@ -832,5 +936,51 @@ class SqliteAdapter:
                 "is_parent": True,
                 "parent_id": payload.get("parent_id"),
                 "chunking_strategy": payload.get("chunking_strategy", ""),
+                "kb_id": row["kb_id"],
             }
         return parents
+
+    def delete_document(self, doc_id: str) -> int:
+        """Remove every chunk of a document.
+
+        Used when a document is deleted from the dashboard. The
+        metadata row is only removed after this succeeds, so a
+        document that is still in the corpus never disappears from the
+        listing — the other way round would leave chunks in the corpus
+        that no document points at.
+        """
+        conn = self._connect()
+
+        def _do():
+            cursor = conn.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
+            self._bump_corpus_version(conn)
+            conn.commit()
+            return int(cursor.rowcount or 0)
+
+        return self._write_locked(_do)
+
+    def set_document_kb(self, doc_id: str, kb_id: str) -> int:
+        """Move a document's chunks into a knowledge base.
+
+        Assigning a document to a knowledge base is a write to the
+        corpus, not just a label on the metadata: the knowledge base is
+        enforced by a filter over the chunks, so the chunks have to
+        carry the tag for the isolation to hold.
+
+        The payload's copy is updated too. The column is what the
+        search path reads, but a payload that disagrees with its own
+        column is a trap for the next reader.
+        """
+        conn = self._connect()
+
+        def _do():
+            cursor = conn.execute(
+                "UPDATE chunks SET kb_id = ?, "
+                "payload = json_set(payload, '$.kb_id', ?) WHERE doc_id = ?",
+                (kb_id, kb_id, doc_id),
+            )
+            self._bump_corpus_version(conn)
+            conn.commit()
+            return int(cursor.rowcount or 0)
+
+        return self._write_locked(_do)

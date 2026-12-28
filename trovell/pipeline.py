@@ -16,6 +16,13 @@ log = logging.getLogger("ingest.pipeline")
 # future preset/strategy changes propagate without a pipeline edit.
 from trovell.security import sanitize_job_error
 from trovell.smart_chunker import DEFAULT_CHUNKING_MODE, chunk_with_mode
+from trovell.telemetry import (
+    STAGE_CHUNK,
+    STAGE_EMBED,
+    STAGE_PARSE,
+    STAGE_STORE,
+    span as telemetry_span,
+)
 from trovell.universal_parser import PAGE_LEVEL_SKIP_REASONS, UniversalParser
 
 # ---------------------------------------------------------------------------
@@ -81,6 +88,7 @@ def _check_document_size(elements, chunks) -> None:
 def _build_chunk_record(
     sc,  # trovell.smart_chunker.ChunkRecord (dataclass; type-avoided for import cost)
     ingest_run_id: str,
+    kb_id: Optional[str] = None,
 ) -> ChunkRecord:
     """Project a smart-chunker ChunkRecord into the FastAPI ChunkRecord,
     preserving the v1 (parent-child) metadata that downstream
@@ -127,6 +135,7 @@ def _build_chunk_record(
         child_ids=child_ids,
         schema_version=schema_version,
         chunking_strategy=getattr(sc, "chunking_strategy", "") or "",
+        kb_id=kb_id,
     )
 
 
@@ -158,6 +167,16 @@ class IngestResult:
     skipped_elements: int = 0
     #: Why they were skipped, and how many of each reason.
     skipped_reasons: Dict[str, int] = field(default_factory=dict)
+    #: How many pages the document has. Zero for a format with no
+    #: pages (HTML, Markdown, XLSX, ...) — a heading count is a
+    #: section number, not a page number.
+    page_count: int = 0
+    #: The strategy the chunker actually ran, which is not the mode
+    #: that was asked for: `balanced` resolves to `baseline`,
+    #: `precise` to `structure_aware`, `context_rich` to
+    #: `parent_child`. The chunker stamps the truth on every chunk,
+    #: and this takes it from there.
+    chunking_strategy: str = ""
 
 
 def format_skipped(reasons: Optional[Dict[str, int]]) -> str:
@@ -215,6 +234,7 @@ def ingest_document(
     db: VectorDBAdapter,
     chunking_mode: str = DEFAULT_CHUNKING_MODE,
     chunking_config: Optional[dict] = None,
+    kb_id: Optional[str] = None,
 ) -> IngestResult:
     """Parse, chunk, embed and upsert one document.
 
@@ -225,11 +245,17 @@ def ingest_document(
     document can be re-ingested later with a different strategy, and
     the versioned upsert (`delete_stale_chunks`) replaces the previous
     chunks rather than mixing granularities in one collection.
+
+    `kb_id` is the knowledge base the document belongs to. It is
+    stamped on every chunk, because the knowledge base is enforced by
+    a filter over the chunks rather than by a label on the document.
     """
     ingest_run_id = str(uuid.uuid4())
 
     # 1. Parse using the ML-free universal parser.
-    raw_elements = parser.parse(file_bytes, filename, mime_type)
+    with telemetry_span(STAGE_PARSE, filename=filename) as parse_span:
+        raw_elements = parser.parse(file_bytes, filename, mime_type)
+    parse_span.attributes["elements"] = len(raw_elements)
     # The skips are read here, immediately after the parse, and kept in
     # a local: the parser is shared between documents and its state
     # belongs to whichever parse ran last, so reading it later — after
@@ -258,10 +284,14 @@ def ingest_document(
     # `mode='auto'` now resolves to PRESETS['precise'] (D-precise,
     # structure_aware strategy) — was previously the baseline
     # sliding-window path that silently degraded /jobs accuracy.
-    smart_chunks = chunk_with_mode(
-        raw_elements, doc_id=doc_id, file_name=filename,
-        mode=chunking_mode, config=chunking_config,
-    )
+    with telemetry_span(
+        STAGE_CHUNK, mode=chunking_mode, filename=filename
+    ) as chunk_span:
+        smart_chunks = chunk_with_mode(
+            raw_elements, doc_id=doc_id, file_name=filename,
+            mode=chunking_mode, config=chunking_config,
+        )
+    chunk_span.attributes["chunks"] = len(smart_chunks)
 
     # 3. Refuse a document that would cost more than the deployment
     #    allows, before the embedding cost is incurred.
@@ -274,7 +304,7 @@ def ingest_document(
     # deterministically. `chunking_strategy` is copied off the chunk,
     # which the chunker stamped with the strategy it actually ran.
     chunks: List[ChunkRecord] = [
-        _build_chunk_record(sc, ingest_run_id) for sc in smart_chunks
+        _build_chunk_record(sc, ingest_run_id, kb_id) for sc in smart_chunks
     ]
 
     # 5. Embed & Upsert in batches — embed against embed_text (text +
@@ -283,8 +313,12 @@ def ingest_document(
     batch_size = 100
     for i in range(0, len(chunks), batch_size):
         batch = chunks[i:i + batch_size]
+        batch_index = i // batch_size
         try:
-            embeddings = embedder.embed([c.embed_text or c.text for c in batch])
+            with telemetry_span(
+                STAGE_EMBED, batch=batch_index, count=len(batch), kind="document"
+            ):
+                embeddings = embedder.embed([c.embed_text or c.text for c in batch])
         except Exception as exc:
             # The embedding endpoint was not answering. That is a fact
             # about the deployment, not about the document, so it is
@@ -308,7 +342,8 @@ def ingest_document(
     #    rather than present twice, which is not.
     with doc_lock(doc_id):
         try:
-            db.replace_chunks(doc_id, chunks, ingest_run_id)
+            with telemetry_span(STAGE_STORE, chunks=len(chunks), doc_id=doc_id):
+                db.replace_chunks(doc_id, chunks, ingest_run_id)
         except Exception as exc:
             # Same as above: the vector store was not answering. The
             # document is fine and the write never happened, so the
@@ -325,6 +360,8 @@ def ingest_document(
         ocr_failures=int(getattr(parser, "last_parse_ocr_failures", 0) or 0),
         skipped_elements=skipped_total,
         skipped_reasons=skipped,
+        page_count=len({e.page for e in raw_elements if getattr(e, "page", None)}),
+        chunking_strategy=(chunks[0].chunking_strategy if chunks else ""),
     )
 
 
@@ -333,7 +370,10 @@ def run_ingestion(job_id: str, doc_id: str, file_bytes: bytes, filename: str, mi
                   job_store,
                   chunking_mode: str = DEFAULT_CHUNKING_MODE,
                   chunking_config: Optional[dict] = None,
-                  on_dependency_failure=None):
+                  on_dependency_failure=None,
+                  meta_store=None,
+                  kb_id: Optional[str] = None,
+                  request_id: Optional[str] = None):
     """Run one ingest and record what happened on the job row.
 
     `on_dependency_failure` is called with the exception when the
@@ -343,6 +383,12 @@ def run_ingestion(job_id: str, doc_id: str, file_bytes: bytes, filename: str, mi
     lost, only the service it needed was briefly down. When it is
     None (the HTTP path, which answers the client instead) the job
     row is failed, as it always was.
+
+    `meta_store` is optional. When it is given, the document's row in
+    the metadata store is kept in step with the job row — so the
+    dashboard's document list reflects what the worker actually did,
+    even though the worker is a separate process. When it is None
+    (the CLI's direct library use) the metadata store is left alone.
     """
     try:
         job_store.update(job_id, status="running")
@@ -356,6 +402,7 @@ def run_ingestion(job_id: str, doc_id: str, file_bytes: bytes, filename: str, mi
             db=db,
             chunking_mode=chunking_mode,
             chunking_config=chunking_config,
+            kb_id=kb_id,
         )
         job_store.update(
             job_id,
@@ -365,6 +412,17 @@ def run_ingestion(job_id: str, doc_id: str, file_bytes: bytes, filename: str, mi
             skipped_elements=result.skipped_elements,
             skipped_reasons=format_skipped(result.skipped_reasons),
         )
+        if meta_store is not None:
+            meta_store.update_document(
+                doc_id,
+                status="complete",
+                chunk_count=result.chunks_written,
+                page_count=result.page_count,
+                chunking_mode=result.chunking_mode,
+                chunking_strategy=result.chunking_strategy,
+                ingest_run_id=result.ingest_run_id,
+                error=None,
+            )
         if result.ocr_failures:
             # The document is in the corpus, but some of its pages were
             # not readable. Saying so is the difference between "your
@@ -398,6 +456,8 @@ def run_ingestion(job_id: str, doc_id: str, file_bytes: bytes, filename: str, mi
             skipped_elements=e.skipped_elements,
             skipped_reasons=format_skipped(e.skipped_reasons),
         )
+        if meta_store is not None:
+            meta_store.update_document(doc_id, status="failed", error=sanitize_job_error(e))
         raise
     except Exception as e:
         if on_dependency_failure is not None and dependency_failure(e) is not None:
@@ -410,6 +470,8 @@ def run_ingestion(job_id: str, doc_id: str, file_bytes: bytes, filename: str, mi
         else:
             log.exception("job %s failed", job_id)
             job_store.update(job_id, status="failed", error=sanitize_job_error(e))
+            if meta_store is not None:
+                meta_store.update_document(doc_id, status="failed", error=sanitize_job_error(e))
         # The failure is recorded on the job row *and* raised. Swallowing
         # it here meant the worker logged "complete" for a job that had
         # failed, and the HTTP path answered 200 for a document that was

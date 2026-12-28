@@ -69,6 +69,40 @@ def api_key() -> str:
 # when no key is set, which is the case they are for.
 _OPEN_ROUTES = frozenset({"/health", "/visualize"})
 
+# Path prefixes that stay open even when API_KEY is set.
+#
+# The developer dashboard's shell is a static bundle: it holds no
+# corpus data, no configuration and no secret. It has to be
+# reachable *before* a key exists, because the page is where the key
+# is entered. Every byte of actual data behind it is fetched from an
+# API route, and every one of those is behind the bearer token like
+# any other.
+_OPEN_PREFIXES = ("/dashboard",)
+
+# The managed key store, set once at startup. `None` means managed
+# keys are not available, which is the same as "no managed key is
+# valid" — the legacy env var still works on its own.
+_key_store = None
+
+
+def set_key_store(store) -> None:
+    """Install the managed key store used by the auth check."""
+    global _key_store
+    _key_store = store
+
+
+def _is_open_path(path: str) -> bool:
+    if path in _OPEN_ROUTES:
+        return True
+    # The prefix has to end on a path *segment*. A plain `startswith`
+    # would exempt `/dashboard-secret` and `/dashboardx` too — routes
+    # that have nothing to do with the dashboard and would carry the
+    # corpus's data if they existed.
+    return any(
+        path == prefix or path.startswith(prefix + "/")
+        for prefix in _OPEN_PREFIXES
+    )
+
 
 def check_content_length(
     content_length_header: Optional[str], limit: Optional[int] = None
@@ -185,11 +219,17 @@ def require_api_key_if_configured(request: Request) -> None:
     Imported into route signatures as `dependencies=[Depends(require_api_key_if_configured)]`
     or wrapped as middleware (see trovell/main.py). The middleware form is
     used so /health and /visualize stay open without per-route opt-outs.
+
+    Two kinds of key are accepted. The legacy `API_KEY` env var is the
+    master key and always works. A managed key — minted from the
+    dashboard, stored as a hash — works too, unless it has been
+    revoked. The env var is checked first, so a deployment that has
+    not opted into managed keys behaves exactly as it always did.
     """
     expected = api_key()
     if not expected:
         return
-    if request.url.path in _OPEN_ROUTES:
+    if _is_open_path(request.url.path):
         return
     token = _extract_bearer(request)
     if token is None:
@@ -199,8 +239,83 @@ def require_api_key_if_configured(request: Request) -> None:
     # network attacker.
     import hmac
 
-    if not hmac.compare_digest(token, expected):
-        raise _unauthorized()
+    if hmac.compare_digest(token, expected):
+        return
+    if _key_store is not None:
+        try:
+            record = _key_store.verify(token)
+        except Exception:
+            record = None
+        if record is not None:
+            request.state.api_key_scopes = record.get("scopes") or []
+            request.state.api_key_id = record.get("key_id")
+            return
+    raise _unauthorized()
+
+
+def require_scope(request: Request, scope: str) -> None:
+    """Raise 403 unless the caller's key carries `scope`.
+
+    A key that has no scopes at all — the legacy env var — is the
+    master key and carries every scope. A managed key carries only
+    what it was minted with.
+    """
+    scopes = getattr(request.state, "api_key_scopes", None)
+    if scopes is None:
+        # The legacy env var: the operator's key. Everything.
+        return
+    if scope in scopes or "admin" in scopes:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=f"this key does not carry the '{scope}' scope",
+    )
+
+
+# Network exposure
+
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost", ""})
+
+
+def is_loopback(host: Optional[str]) -> bool:
+    """Whether a bind address keeps the server on this machine."""
+    if not host:
+        return True
+    return host.strip().lower() in _LOOPBACK_HOSTS
+
+
+def check_network_exposure(host: Optional[str]) -> None:
+    """Refuse to serve on a non-loopback address without saying so.
+
+    A local deployment binds `127.0.0.1` and is reachable by nobody
+    else. The moment the bind address is `0.0.0.0`, the server is on
+    the network, and every endpoint it has — ingest, search, the
+    dashboard — is reachable by anyone who can route to it.
+
+    So being reachable from the network takes two things: an API key,
+    so the endpoints are not open, and `TROVELL_ALLOW_NETWORK=1`, so
+    the operator has said out loud that they meant it. Both, not
+    either. A key alone is a speed bump; the switch alone is an
+    accident waiting to happen.
+
+    Raises `RuntimeError` with the reason. The caller turns it into
+    a failed start, not a warning.
+    """
+    if is_loopback(host):
+        return
+    if not api_key():
+        raise RuntimeError(
+            f"refusing to serve on {host!r}: the server would be reachable "
+            "from the network with no API_KEY set, so every endpoint "
+            "(/ingest, /search, the dashboard) would be open. Set API_KEY, "
+            "or bind to 127.0.0.1."
+        )
+    if not env_bool("TROVELL_ALLOW_NETWORK"):
+        raise RuntimeError(
+            f"refusing to serve on {host!r}: serving to the network needs "
+            "TROVELL_ALLOW_NETWORK=1 as well as an API_KEY. Set it if that "
+            "is what you want, or bind to 127.0.0.1."
+        )
 
 
 # Error-message redaction
