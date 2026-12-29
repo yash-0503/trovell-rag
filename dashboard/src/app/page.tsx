@@ -13,7 +13,10 @@ export default function DashboardRoot() {
   const router = useRouter();
 
   React.useEffect(() => {
-    router.replace('/dashboard/overview');
+    // The app's own path, without the basePath: the router prepends
+    // `/dashboard` itself, and a path that already carries it lands
+    // on `/dashboard/dashboard/overview` — the 404 page.
+    router.replace('/overview');
   }, [router]);
 
   return (

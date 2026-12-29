@@ -17,6 +17,17 @@ test.beforeEach(async ({ page }) => {
   await mockApi(page);
 });
 
+test('the dashboard root opens the overview', async ({ page }) => {
+  await page.goto('/dashboard');
+
+  // The root is a redirect, and the redirect must not carry the
+  // basePath: the router prepends `/dashboard` itself, so a path that
+  // already has it lands on `/dashboard/dashboard/overview` — which is
+  // the 404 page, not the overview.
+  await expect(page).toHaveURL(/\/dashboard\/overview$/);
+  await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
+});
+
 test('the overview shows the corpus', async ({ page }) => {
   await page.goto('/dashboard/overview');
 
@@ -134,6 +145,17 @@ test('a request opens with its stage timeline', async ({ page }) => {
 
   await expect(page.getByRole('heading', { name: 'Request' })).toBeVisible();
   await expect(page.getByText('Timeline')).toBeVisible();
+});
+
+test('an unknown path is a 404 page, not the shell', async ({ page }) => {
+  // The export ships its own not-found page. Serving the shell for an
+  // address that does not exist would boot the application and let
+  // the router discover the problem — which is a blank screen with a
+  // spinner, not an answer.
+  const response = await page.goto('/dashboard/nonexistent');
+
+  expect(response?.status()).toBe(404);
+  await expect(page.getByText('404', { exact: true }).first()).toBeVisible();
 });
 
 test('the sidebar navigates between the modules', async ({ page }) => {

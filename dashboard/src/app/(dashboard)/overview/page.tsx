@@ -245,7 +245,7 @@ export default function OverviewPage() {
                       {event.stage}
                     </span>
                     <Link
-                      href={`/dashboard/observability?request=${event.request_id}`}
+                      href={`/observability?request=${event.request_id}`}
                       className="inline-flex items-center gap-1 font-mono text-[11px] text-destructive underline-offset-4 hover:underline"
                     >
                       Inspect
@@ -276,7 +276,7 @@ export default function OverviewPage() {
           description="Upload a document to build a corpus, and the numbers above will fill in."
           action={
             <Button asChild>
-              <Link href="/dashboard/documents?upload=1">Upload a document</Link>
+              <Link href="/documents?upload=1">Upload a document</Link>
             </Button>
           }
         />

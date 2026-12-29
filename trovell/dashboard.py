@@ -117,6 +117,8 @@ def dashboard_root() -> Response:
     the bearer token.
     """
     index = DASHBOARD_DIR / "index.html"
+    if not dashboard_enabled():
+        return _disabled()
     if not index.is_file():
         return PlainTextResponse(
             "the dashboard is not built into this installation",
@@ -128,6 +130,8 @@ def dashboard_root() -> Response:
 @router.get(DASHBOARD_PREFIX + "/{path:path}", include_in_schema=False)
 def dashboard_asset(path: str, request: Request) -> Response:
     """A file from the export."""
+    if not dashboard_enabled():
+        return _disabled()
     resolved = _resolve(path)
     if resolved is None:
         return _not_found()
@@ -150,3 +154,25 @@ def dashboard_available() -> bool:
     no dashboard.
     """
     return (DASHBOARD_DIR / "index.html").is_file()
+
+
+def dashboard_enabled() -> bool:
+    """Whether the dashboard should be served at all.
+
+    `DASHBOARD_ENABLED=0` turns it off without uninstalling it: the
+    files are still in the wheel, but nothing serves them.
+
+    It is read at request time rather than at import time, so the
+    answer does not depend on when the module was loaded.
+    """
+    from trovell.config import env_bool
+
+    return env_bool("DASHBOARD_ENABLED")
+
+
+def _disabled() -> Response:
+    """The dashboard is switched off."""
+    return PlainTextResponse(
+        "the dashboard is disabled (DASHBOARD_ENABLED=0)",
+        status_code=404,
+    )

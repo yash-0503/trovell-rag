@@ -2772,9 +2772,14 @@ app.include_router(dashboard_router)
 # dashboard, and the routes answer with a sentence saying so.
 from trovell.dashboard import (
     dashboard_available,  # noqa: E402
+    dashboard_enabled,  # noqa: E402
     router as dashboard_static_router,  # noqa: E402
 )
 
-if dashboard_available():
-    app.include_router(dashboard_static_router)
+# The router is always mounted. The router answers for itself — "the
+# dashboard is disabled", "the dashboard is not built into this
+# installation" — and FastAPI's bare 404 says nothing about which of
+# the two it is.
+app.include_router(dashboard_static_router)
+if dashboard_enabled() and dashboard_available():
     log.info("the developer dashboard is served at /dashboard")
