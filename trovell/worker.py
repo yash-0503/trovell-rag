@@ -78,8 +78,14 @@ def _handle_signal(signum, _frame) -> None:
     _shutdown = True
 
 
-signal.signal(signal.SIGTERM, _handle_signal)
-signal.signal(signal.SIGINT, _handle_signal)
+def _install_signal_handlers() -> None:
+    """Ask for a clean stop on SIGTERM and SIGINT.
+
+    Called from ``main()``, not at import: importing this module from a
+    test or from another thread must not take over the host's handlers.
+    """
+    signal.signal(signal.SIGTERM, _handle_signal)
+    signal.signal(signal.SIGINT, _handle_signal)
 
 
 # Each worker process boots its own parser/embedder/db — restartable
@@ -324,6 +330,7 @@ def _process_one(job: dict, parser, vision, ocr_adapter, embedder, db, job_store
 
 
 def main() -> int:
+    _install_signal_handlers()
     log.info("worker %s starting", WORKER_ID)
     parser, vision, ocr_adapter = _build_parser_and_ocr()
     embedder = _build_embedder()
