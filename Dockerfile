@@ -67,9 +67,17 @@ USER trovell
 # worker writes to it. A metadata file that was not on the shared
 # volume would leave the API and the worker with two different views
 # of the same corpus.
+#
+# `TROVELL_BIND` is what the startup check reads to decide whether the
+# server is reachable from the network. The CMD below binds 0.0.0.0 —
+# a container has to, or Docker's port publishing forwards to an
+# address nothing is listening on — so the image has to say so. Left
+# unset, the check read the default (127.0.0.1) and concluded the
+# server was local while it was in fact serving every interface.
 ENV JOB_DB_PATH=/data/jobs.db \
     META_DB_PATH=/data/trovell_meta.db \
     TROVELL_DATA_DIR=/data \
+    TROVELL_BIND=0.0.0.0 \
     EMBED_BASE_URL=http://host.docker.internal:11434
 
 VOLUME ["/data"]

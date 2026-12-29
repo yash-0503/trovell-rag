@@ -22,8 +22,22 @@ x-trovell-common: &trovell-common
 services:
   api:
     <<: *trovell-common
+    # The published port is bound to the loopback interface on the
+    # host. The container itself has to bind 0.0.0.0, so the server
+    # is on the network as far as it is concerned — but the only way
+    # *in* from outside the machine is a published port, and this one
+    # is not published off the loopback. To put the stack somewhere
+    # else, change this to "8000:8000" and read the API key note in
+    # `.env.docker` first.
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
+    # The image sets TROVELL_BIND=0.0.0.0, so the startup check sees a
+    # non-loopback address and asks for two things before the server
+    # will serve: an API_KEY and this switch. Naming it here makes
+    # the exposure an explicit act rather than a default. The key
+    # itself lives in `.env.docker`.
+    environment:
+      TROVELL_ALLOW_NETWORK: "1"
     profiles: ["qdrant", "pgvector"] # Runs in both profiles
     # Docker's default is 10s, and it SIGKILLs the container when the
     # grace period runs out. The API needs SHUTDOWN_GRACE_SECONDS (30
@@ -70,7 +84,9 @@ services:
 
   qdrant:
     image: qdrant/qdrant:latest
-    ports: ["6333:6333"]
+    # Loopback only, like the API's port. This Qdrant has no API key,
+    # so a published port on every interface is an open vector store.
+    ports: ["127.0.0.1:6333:6333"]
     profiles: ["qdrant"]
     volumes:
       - qdrant-data:/qdrant/storage
@@ -98,7 +114,7 @@ services:
       POSTGRES_USER: user
       POSTGRES_PASSWORD: pass
       POSTGRES_DB: db
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:5432:5432"]
     profiles: ["pgvector"]
     volumes:
       - pg-data:/var/lib/postgresql/data
