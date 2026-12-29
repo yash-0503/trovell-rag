@@ -147,7 +147,8 @@ curl -X POST http://localhost:8000/search \
     -d '{"query": "retention policy", "top_k": 8, "rerank": false}'
 ```
 
-Only `query` is required. `top_k` falls back to `DEFAULT_TOP_K`;
+Only `query` is required, and it can be at most 8192 characters; a longer
+one is rejected with `422`. `top_k` falls back to `DEFAULT_TOP_K`;
 `rerank` is a tri-state — `true` forces it on, `false` forces it off,
 omitted follows `RERANK_ENABLED`.
 

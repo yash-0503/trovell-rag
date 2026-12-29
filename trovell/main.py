@@ -735,6 +735,11 @@ def health():
         },
     )
 
+# Longest accepted /search query, in characters. Long queries were
+# silently truncated by the embedder anyway.
+MAX_SEARCH_QUERY_LENGTH = 8192
+
+
 class SearchRequest(BaseModel):
     """Body of ``POST /search``.
 
@@ -743,7 +748,11 @@ class SearchRequest(BaseModel):
     gets the same behaviour as the deployment was tuned for.
     """
 
-    query: str = Field(..., description="Natural-language query.")
+    query: str = Field(
+        ...,
+        max_length=MAX_SEARCH_QUERY_LENGTH,
+        description=f"Natural-language query, at most {MAX_SEARCH_QUERY_LENGTH} characters.",
+    )
     top_k: Optional[int] = Field(
         None,
         description=(
