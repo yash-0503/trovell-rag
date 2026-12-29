@@ -764,8 +764,10 @@ class SearchRequest(BaseModel):
     )
     candidate_k: Optional[int] = Field(
         None,
+        le=1000,
         description=(
-            "How many candidates the reranker scores. Default 30. These "
+            "How many candidates the reranker scores. Default 30. "
+            "Maximum 1000; larger values are rejected with 422. These "
             "candidates survive into the parent dedup, so a wider set "
             "yields more distinct parents. Only used when the rerank "
             "stage is on."

@@ -172,6 +172,9 @@ omitted follows `RERANK_ENABLED`.
 }
 ```
 
+`candidate_k` sets how many candidates the reranker scores (default 30).
+It must be a positive integer no greater than 1000; a larger value returns `422`.
+
 Every result carries where it came from: the page, the heading path, the
 element type and the chunking strategy that produced it.
 
