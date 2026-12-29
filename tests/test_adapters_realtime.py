@@ -490,9 +490,11 @@ class TestQdrantSchemaVersionEdges:
             config=MagicMock(params=MagicMock(vectors=MagicMock(size=4)))
         )
         adapter.ensure_collection("documents", 4)
-        kwargs = client.create_payload_index.call_args.kwargs
-        assert kwargs["collection_name"] == "documents"
-        assert kwargs["field_name"] == "schema_version"
+        indexes = {
+            (c.kwargs["collection_name"], c.kwargs["field_name"])
+            for c in client.create_payload_index.call_args_list
+        }
+        assert ("documents", "schema_version") in indexes
 
 
 # ---------------------------------------------------------------------------

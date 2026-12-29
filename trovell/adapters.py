@@ -526,6 +526,35 @@ class QdrantAdapter:
         else:
             self.client.create_collection(collection_name=name, vectors_config=VectorParams(size=dim, distance=Distance.COSINE))
         self._ensure_schema_version_index(name)
+        self._ensure_filter_indexes(name)
+
+    def _ensure_filter_indexes(self, name: str) -> None:
+        """Index the fields used to delete stale chunks and find child chunks.
+
+        Each index is best-effort and independent: if the server refuses
+        one, the others are still created and the service still starts.
+        Creating an index that already exists is safe in Qdrant.
+        """
+        from qdrant_client.models import PayloadSchemaType
+
+        for field_name, field_schema in (
+            ("doc_id", PayloadSchemaType.KEYWORD),
+            ("ingest_run_id", PayloadSchemaType.KEYWORD),
+            ("is_parent", PayloadSchemaType.BOOL),
+        ):
+            try:
+                self.client.create_payload_index(
+                    collection_name=name,
+                    field_name=field_name,
+                    field_schema=field_schema,
+                )
+            except Exception as exc:
+                log.warning(
+                    "could not create the %s payload index on %r "
+                    "(%s: %s); queries filtering on this field may scan the "
+                    "collection instead of seeking",
+                    field_name, name, type(exc).__name__, exc,
+                )
 
     def _ensure_schema_version_index(self, name: str) -> None:
         """Index the payload's schema version, so the probe is a seek.
