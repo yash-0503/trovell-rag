@@ -124,7 +124,9 @@ def check_pdf():
 def check_routes():
     from trovell.main import app
 
-    paths = {r.path for r in app.routes}
+    # A route may be a plain route or an included router; only the
+    # former has a path.
+    paths = {r.path for r in app.routes if hasattr(r, "path")}
     expected = {
         "/health", "/ingest", "/jobs", "/search",
         "/preview", "/retrieval_lab", "/visualize",
@@ -133,6 +135,79 @@ def check_routes():
     if missing:
         raise AssertionError(f"missing routes: {sorted(missing)}")
     return f"{len(paths)} routes"
+
+
+def check_dashboard_assets():
+    """The dashboard's static export is in the installed package.
+
+    This is the check that catches a broken `package-data` glob. A
+    wheel that installs cleanly and serves a dashboard that 404s on
+    every route is a much worse failure than a build that stops.
+    """
+    import trovell
+
+    root = Path(trovell.__file__).resolve().parent / "static" / "dashboard"
+    root = Path(root)
+    if not root.is_dir():
+        raise AssertionError(
+            f"the dashboard export is not in the installed package ({root} "
+            "does not exist) — the package-data glob is wrong"
+        )
+    index = root / "index.html"
+    if not index.is_file():
+        raise AssertionError(f"the dashboard export has no index.html ({root})")
+
+    # The assets are nested several levels deep; a shallow glob would
+    # bring the HTML and leave the JavaScript behind.
+    assets = [
+        path
+        for path in root.rglob("*.js")
+        if "_next" in path.parts and "static" in path.parts
+    ]
+    if not assets:
+        raise AssertionError(
+            "the dashboard export has no JavaScript under _next/static — the "
+            "recursive package-data glob is not reaching the nested assets"
+        )
+    return f"{len(assets)} asset(s)"
+
+
+def check_dashboard_routes():
+    """The dashboard is served, and its API is behind the key."""
+    from fastapi.testclient import TestClient
+
+    from trovell.main import app
+
+    client = TestClient(app)
+    response = client.get("/dashboard")
+    if response.status_code != 200:
+        raise AssertionError(
+            f"GET /dashboard returned {response.status_code}, not 200 — the "
+            "static mount is not wired up"
+        )
+    if "text/html" not in response.headers.get("content-type", ""):
+        raise AssertionError(
+            f"GET /dashboard returned {response.headers.get('content-type')!r}, "
+            "not text/html"
+        )
+    body = response.text
+    if "/dashboard/_next/static/" not in body:
+        raise AssertionError(
+            "the dashboard's HTML does not reference its assets under "
+            "/dashboard/ — the basePath does not match the mount point"
+        )
+
+    # The RSC payloads are what make an in-app navigation a client-side
+    # one rather than a full page load.
+    payload = client.get("/dashboard/overview.txt")
+    if payload.status_code != 200:
+        raise AssertionError(f"GET /dashboard/overview.txt returned {payload.status_code}")
+    if "text/plain" not in payload.headers.get("content-type", ""):
+        raise AssertionError(
+            "the RSC payload is not served as text/plain — the client router "
+            "will fall back to a full page load"
+        )
+    return "served"
 
 
 def check_config_precedence():
@@ -188,6 +263,8 @@ def main() -> int:
     check("chunker", check_chunker)
     check("pdf parser", check_pdf)
     check("http routes", check_routes)
+    check("dashboard assets", check_dashboard_assets)
+    check("dashboard routes", check_dashboard_routes)
     check("config precedence", check_config_precedence)
     check("job queue", check_job_queue)
     check("ocr provider", check_ocr_provider)

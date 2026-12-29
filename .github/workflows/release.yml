@@ -44,6 +44,21 @@ jobs:
       - name: Install build tooling
         run: pip install build twine
 
+      # The dashboard's static export ships inside the wheel, so it
+      # has to be built before the wheel is. Without this the
+      # published package would have no dashboard at all.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - name: Build the dashboard
+        working-directory: dashboard
+        run: |
+          npm ci
+          npm run build
+          npm run build:python
+
       - name: Build
         run: python -m build
 

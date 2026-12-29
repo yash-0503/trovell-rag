@@ -200,7 +200,13 @@ packages = ["trovell"]
 [tool.setuptools.package-data]
 # Non-Python assets that ship inside the wheel. Pulled in by
 # MANIFEST.in too; both keep the wheel self-contained.
-trovell = ["py.typed"]
+#
+# The dashboard's static export, built by `dashboard/` and copied
+# into `trovell/static/dashboard/`. The `**` is needed: the export
+# nests its assets under `_next/static/chunks/**`, and a shallow glob
+# would produce a wheel that installs cleanly and serves a dashboard
+# that 404s on every asset.
+trovell = ["py.typed", "static/dashboard/**"]
 
 [tool.ruff]
 line-length = 100

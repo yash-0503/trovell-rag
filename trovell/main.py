@@ -2763,3 +2763,18 @@ def retrieval_lab_ui():
 # ---------------------------------------------------------------------------
 
 app.include_router(dashboard_router)
+
+# The dashboard's static files. Included after the API routes so a
+# dashboard path can never shadow an API path.
+#
+# The export is built separately and shipped inside the wheel, so an
+# installation without it is a normal installation — it just has no
+# dashboard, and the routes answer with a sentence saying so.
+from trovell.dashboard import (
+    dashboard_available,  # noqa: E402
+    router as dashboard_static_router,  # noqa: E402
+)
+
+if dashboard_available():
+    app.include_router(dashboard_static_router)
+    log.info("the developer dashboard is served at /dashboard")

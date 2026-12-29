@@ -15,6 +15,11 @@ include .env.docker
 # Type marker so mypy/PEP 561 understands the package.
 include trovell/py.typed
 
+# The dashboard's static export. The sdist has to carry it too, or
+# `pip install trovell-rag` from an sdist loses the dashboard that
+# the wheel has.
+recursive-include trovell/static/dashboard *
+
 # Exclude dev/test/build artifacts from sdist.
 exclude .github
 prune tests

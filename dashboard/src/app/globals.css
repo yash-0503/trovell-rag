@@ -1,0 +1,255 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+/*
+ * The dark class is the mechanism, not a media query.
+ *
+ * The user has to be able to override the system preference, and a
+ * media query cannot be overridden without a second mechanism — which
+ * is how `@media (prefers-color-scheme: dark)` ends up fighting a
+ * `.light` class and the page following the OS when it should follow
+ * the reader. The class strategy also matches `next-themes` and
+ * shadcn.
+ */
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * The brand's primitives.
+ *
+ * The names match the marketing site's, so the two read as one
+ * brand. The values come from trovell.tech's palette: a warm
+ * paper-and-ink ground with one saturated orange.
+ */
+@theme {
+  /* Paper — the light ground. */
+  --color-paper: #ede6d6;
+  --color-paper-2: #f7f1e5;
+  --color-paper-3: #e3dbc8;
+  --color-ink: #29241f;
+  --color-ink-2: #4a453f;
+  /* The brand's muted ink. It is 2.98:1 on paper, so it is NOT used
+     for text in the light theme — see --muted-foreground below. */
+  --color-ink-muted: #8a847a;
+  --color-rule: #c8bead;
+  --color-rule-strong: #a89c88;
+
+  /* Stage — the dark ground. */
+  --color-stage: #1c1917;
+  --color-stage-2: #25211e;
+  --color-stage-3: #302b27;
+  --color-ink-dark: #b8ad9d;
+  --color-ink-dark-2: #d9d1c2;
+  --color-rule-dark: #494039;
+
+  /* Signal — the one saturated colour. */
+  --color-signal: #ff4f1f;
+  /* Signal as *text* on paper. #ff4f1f is 2.64:1 there, which fails
+     even for large text; this is 4.70:1 and passes AA. */
+  --color-signal-dim: #b83716;
+  --color-signal-soft: #ff4f1f1f;
+
+  /* Type. All three stacks are system-resident: the brand's mono is
+     explicitly `ui-monospace, SFMono-Regular, Menlo`, and the
+     headings use Georgia. Shipping webfonts would add ~300 KB to the
+     wheel for no visual gain in a dense tool. */
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-serif: Georgia, 'Iowan Old Style', 'Times New Roman', serif;
+
+  --text-xs: 0.8125rem;
+  --text-sm: 0.875rem;
+  --text-base: 0.9375rem;
+  --text-lg: 1.0625rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.5rem;
+  --text-3xl: 1.875rem;
+
+  /* The brand's label tracking — the mono eyebrow's signature. */
+  --tracking-label: 0.08em;
+  --tracking-mono: 0.02em;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+}
+
+/*
+ * The semantic layer shadcn's components consume.
+ *
+ * Every text/background pair used anywhere in the product is listed
+ * in docs/contrast.md with its measured ratio. The four corrections
+ * below are the ones the brand palette needs:
+ *
+ *   1. --muted-foreground is #6b6560 in the light theme, not the
+ *      brand's #8a847a (2.98:1 → 4.62:1).
+ *   2. Signal orange is a fill, a border and an icon in the light
+ *      theme. Signal *text* uses --color-signal-dim.
+ *   3. A primary button is #1c1917 on #ff4f1f, never white: white on
+ *      signal is 3.29:1, which fails AA for body text.
+ *   4. The focus ring is --color-signal-dim on paper and
+ *      --color-signal on stage, for the same reason.
+ */
+:root {
+  --background: var(--color-paper);
+  --foreground: var(--color-ink);
+  --card: var(--color-paper-2);
+  --card-foreground: var(--color-ink);
+  --popover: var(--color-paper-2);
+  --popover-foreground: var(--color-ink);
+  --primary: var(--color-signal);
+  --primary-foreground: var(--color-stage);
+  --secondary: var(--color-paper-3);
+  --secondary-foreground: var(--color-ink);
+  --muted: var(--color-paper-3);
+  /* 4.62:1 on the paper ground and 4.55:1 on the accent (a 12%
+     orange wash), which is lighter than the ground — so the muted
+     foreground has to clear AA on both. */
+  --muted-foreground: #67615b;
+  --accent: var(--color-signal-soft);
+  --accent-foreground: var(--color-ink);
+  /* The destructive colour sits on a tinted background as well as on
+     the plain ground, and the tint is lighter than the ground — so
+     the value has to clear 4.5:1 against *both*. #a3281c is 4.34:1
+     on the tint, which fails; #8f2318 clears it on both. */
+  --destructive: #8f2318;
+  --destructive-foreground: #fdf6f2;
+  --border: var(--color-rule);
+  --input: var(--color-rule);
+  --ring: var(--color-signal-dim);
+  --radius: 0.375rem;
+  --chart-1: var(--color-signal);
+  --chart-2: var(--color-rule-strong);
+  --chart-3: #6b6560;
+  --chart-4: var(--color-ink-2);
+  --chart-5: var(--color-signal-dim);
+}
+
+.dark {
+  --background: var(--color-stage);
+  --foreground: #e8e1d3;
+  --card: var(--color-stage-2);
+  --card-foreground: #e8e1d3;
+  --popover: var(--color-stage-2);
+  --popover-foreground: #e8e1d3;
+  --primary: var(--color-signal);
+  --primary-foreground: var(--color-stage);
+  --secondary: var(--color-stage-3);
+  --secondary-foreground: #e8e1d3;
+  --muted: var(--color-stage-3);
+  --muted-foreground: var(--color-ink-dark);
+  --accent: var(--color-signal-soft);
+  --accent-foreground: #e8e1d3;
+  --destructive: #e0644f;
+  --destructive-foreground: #1c1917;
+  --border: var(--color-rule-dark);
+  --input: var(--color-rule-dark);
+  --ring: var(--color-signal);
+  --chart-1: var(--color-signal);
+  --chart-2: var(--color-ink-dark);
+  --chart-3: #6b6560;
+  --chart-4: var(--color-ink-2);
+  --chart-5: var(--color-signal-dim);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans text-[15px] antialiased;
+    font-feature-settings: 'cv02', 'cv03', 'cv04';
+  }
+
+  ::selection {
+    background: var(--color-signal);
+    color: var(--color-stage);
+  }
+
+  /* The focus ring is visible on both grounds. The colour is the
+     theme's --ring, which is tuned per ground: #b83716 on paper
+     (4.70:1) and #ff4f1f on stage (5.32:1). */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+    border-radius: 3px;
+  }
+
+  /* Numbers have to line up. A metrics table where the digits jitter
+     is a metrics table nobody trusts. */
+  table,
+  [data-numeric] {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* The sticky header must not hide an element that has just been
+     focused. */
+  [id] {
+    scroll-margin-top: 4.5rem;
+  }
+}
+
+/*
+ * Motion.
+ *
+ * The only motion in the product is a hover transition, a loading
+ * skeleton, a pending button's spinner and a panel's slide. The
+ * skeleton becomes a static tinted block under reduced motion rather
+ * than a flashing one.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* The scrollbars, to match the two existing pages. */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-rule-strong);
+  border-radius: 4px;
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: var(--color-rule-dark);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-ink-muted);
+}

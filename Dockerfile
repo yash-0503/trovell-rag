@@ -62,7 +62,13 @@ USER trovell
 # the worker into another, silently. The corpus must be on the same
 # volume as the queue for the same reason.
 
+# The metadata store lives here too, for the same reason: it holds the
+# knowledge bases and the document rows the dashboard reads, and the
+# worker writes to it. A metadata file that was not on the shared
+# volume would leave the API and the worker with two different views
+# of the same corpus.
 ENV JOB_DB_PATH=/data/jobs.db \
+    META_DB_PATH=/data/trovell_meta.db \
     TROVELL_DATA_DIR=/data \
     EMBED_BASE_URL=http://host.docker.internal:11434
 

@@ -63,6 +63,42 @@ jobs:
         run: pytest tests/ -q
 
 
+  dashboard:
+    name: Dashboard (lint, types, build, e2e)
+    runs-on: ubuntu-latest
+    # The dashboard is a self-contained sub-project. Its job is
+    # separate from the Python one on purpose: a Python-only
+    # maintainer can ignore it entirely, and a frontend-only change
+    # does not run the Python suite.
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - name: Install
+        working-directory: dashboard
+        run: npm ci
+      - name: Typecheck
+        working-directory: dashboard
+        run: npm run typecheck
+      - name: Lint
+        working-directory: dashboard
+        run: npm run lint
+      - name: Build
+        working-directory: dashboard
+        run: npm run build
+      - name: Install the browser
+        working-directory: dashboard
+        run: npx playwright install --with-deps chromium
+      - name: End-to-end
+        working-directory: dashboard
+        run: npm run test:e2e
+      - name: Check the export lands in the package
+        working-directory: dashboard
+        run: npm run build:python
+
   install:
     name: Install the built artifact
     runs-on: ubuntu-latest
@@ -76,6 +112,18 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - name: Build the dashboard
+        working-directory: dashboard
+        run: |
+          npm ci
+          npm run build
+          npm run build:python
       - name: Build
         run: |
           pip install build
@@ -97,6 +145,15 @@ jobs:
           python-version: "3.12"
       - name: Install build tooling
         run: pip install build twine
+      - name: Build the dashboard
+        # The dashboard's static export ships inside the wheel, so it
+        # has to exist before the wheel is built. The `install` job
+        # below checks that it actually arrived.
+        working-directory: dashboard
+        run: |
+          npm ci
+          npm run build
+          npm run build:python
       - name: Build
         run: python -m build
       - name: Check the metadata
