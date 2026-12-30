@@ -5,7 +5,7 @@ below is the state of the work and what is left; nothing below needs
 re-deriving.
 
 Branch: `feature/dashboard-backend`. The last commit on it is
-`97d1fb2`. Nothing is uncommitted except the scratch files listed at
+`c5f5f54`. Nothing is uncommitted except the scratch files listed at
 the very bottom.
 
 ---
@@ -13,7 +13,7 @@ the very bottom.
 ## Where the work got to
 
 The dashboard plan is **complete**. All seven items from the previous
-handoff are done, plus four things found along the way.
+handoff are done, plus six things found along the way.
 
 | Commit | What it did |
 |---|---|
@@ -22,14 +22,17 @@ handoff are done, plus four things found along the way.
 | `ad59cd7` | The root-redirect fix (the 404 you reported), the live Playwright project, `DASHBOARD_ENABLED` actually doing something |
 | `1743759` | The Docker exposure fix |
 | `97d1fb2` | The two contrast fixes, `docs/contrast.md`, and the README/CHANGELOG/CONTRIBUTING/SECURITY work |
+| `4820c5b` | This handoff |
+| `c5f5f54` | The five broken row-menu dialogs, and the last two contrast misses |
 
 **Verified at the last commit:** 890 Python tests pass; ruff clean;
-`mypy trovell` clean; the smoke test passes; 37 mocked Playwright
-tests pass; 7 live Playwright tests pass against the real app.
+`mypy trovell` clean; the smoke test passes; 39 mocked Playwright
+tests pass; 7 live Playwright tests pass against the real app; the
+contrast table has no misses left.
 
 ---
 
-## The four things found after the handoff
+## The six things found after the handoff
 
 ### 1. The dashboard's root 404'd (you reported this)
 
@@ -76,6 +79,45 @@ Measured with `scripts/contrast_report.py`:
   which already contains that orange: 2.32:1, effectively invisible.
   Now `text-signal-dim dark:text-signal`.
 
+### 5. The five row-menu dialogs did nothing
+
+Every confirmation opened from a row menu — knowledge-base delete and
+reindex, document delete, retry and re-process — was rendered *inside*
+the dropdown's React tree. Radix unmounts the menu's content when it
+closes, so the dialog appeared for the ~400ms the menu's exit
+animation ran and then vanished with the subtree. A React portal does
+not help: the portal is still in the tree.
+
+Each dialog is now lifted to the page, and the menu item calls a
+callback. The reference implementation is the topbar's connect gate,
+which has always sat next to its dropdown rather than inside it.
+
+The suite missed it because it had no coverage of the delete flow at
+all, and an assertion that runs while the dialog is briefly in the
+tree passes on the bug. The regression test waits for the menu to
+*leave the DOM* — waiting for it to be hidden is not enough, it is
+hidden immediately — and then asserts the dialog is still there.
+
+### 6. The last two contrast misses
+
+- The **field's boundary** is `--input`, not `--border`. An input's
+  fill is the page fill, so its rule is the only cue that there is a
+  field at all, and WCAG 1.4.11 asks 3:1 of it. `#807970` in both
+  themes: 3.46:1 on paper, 3.82:1 in a dialog. `--border` stays
+  light — the rules around cards, dialogs and tables are decorative
+  and exempt — so the change is to the four field components, not to
+  every rule on the page.
+- The **destructive button's hover** is `--destructive-hover`, not
+  `destructive/90`. The two themes put the label on opposite sides of
+  the fill — the light theme's is near-white, the dark theme's is
+  near-black — so one opacity cannot serve both: 90% measured 4.38:1
+  in the dark theme. `#7d1c12` (light) and `#eb7a66` (dark), at
+  9.60:1 and 6.25:1. It darkens in the light theme and lightens in
+  the dark one.
+
+`docs/contrast.md` now has **no misses**: every pairing the product
+renders is measured, and each one clears its threshold.
+
 ---
 
 ## What is left
@@ -83,30 +125,22 @@ Measured with `scripts/contrast_report.py`:
 Nothing from the plan. If you want more, these are the open threads
 in rough order of value:
 
-1. **Two documented contrast misses.** The destructive button's hover
-   fill (4.38:1 dark) and the input's border (1.48:1 light). Both are
-   named in `docs/contrast.md` under "Known misses" with the numbers
-   and the reasoning. The border one is the more defensible to fix:
-   WCAG 1.4.11 asks 3:1 of the cue that there is a field at all, and
-   the input's fill is the page fill, so the border is the only cue.
-   Fixing it means darkening `--border` in the light theme, which
-   changes the look of every rule on the page.
-2. **The `live` Playwright project is not in CI.** It needs a Python
+1. **The `live` Playwright project is not in CI.** It needs a Python
    environment and a built export, and the plan deliberately kept it
    out of the blocking gate. It would run in a CI job that installs
    the wheel, builds the export and starts the live server. The
    `TROVELL_LIVE=1` path is proven locally.
-3. **`docs/contrast.md` covers the pairs, not every rendered
+2. **`docs/contrast.md` covers the pairs, not every rendered
    instance.** The pair list in `scripts/contrast_report.py` is
    hand-maintained (`PAIRS` and `MISSES`), not derived from the JSX.
    A pair that appears in the code but not in the list is not
    measured. Deriving it would need a JSX-aware scan; the hand list
    is deliberate and readable.
-4. **The dashboard's two "Stage 2" modules** (Configuration and
+3. **The dashboard's two "Stage 2" modules** (Configuration and
    Developers) are marked planned in the sidebar and read from
    `/api/config` and `/api/keys`. The plan's Stage 5 says they should
    be full modules; they are read-only inspectors today.
-5. **A release.** The version is still `0.2.1`; the dashboard's
+4. **A release.** The version is still `0.2.1`; the dashboard's
    changelog entry sits under `[Unreleased]`. Cutting `0.3.0` is the
    user's call — the versioning table in CONTRIBUTING.md says a new
    feature is a minor bump.
@@ -188,3 +222,7 @@ Frontend:
 - Six accessibility violations.
 - **The basePath doubled a second time, in the root redirect** — the
   one that shipped broken.
+- **A dialog inside a dropdown's tree is unmounted with the menu.**
+  All five row-menu confirmations were invisible. Render the dialog
+  outside the menu — as a sibling of the `<DropdownMenu>`, not a
+  child of its content.
