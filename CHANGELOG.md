@@ -89,6 +89,66 @@ on paper, primary buttons are dark on orange rather than white, and
 the focus ring is tuned per ground. The table is generated from the
 tokens and checked by a test, so it cannot drift away from them.
 
+### Fixed — five dashboard dialogs that never appeared
+
+Every confirmation the dashboard opens from a row menu — knowledge-base
+delete and reindex, document delete, retry and re-process — was
+rendered inside the dropdown menu's React tree. The menu unmounts its
+content when it closes, so each dialog appeared for the ~400ms the
+menu's exit animation ran and then vanished with it. Nothing was ever
+shown, and no action could be taken.
+
+Each dialog is now rendered by the page and the menu item opens it
+through a callback. The reference implementation is the topbar's
+connect gate, which has always sat next to its dropdown rather than
+inside it.
+
+### Fixed — four more contrast failures, and a new token
+
+Measuring the pairs found four failures that axe-core cannot see,
+because it cannot evaluate a composited background:
+
+- The destructive text was at 90% and 80% opacity on the destructive
+  tint — where every error message sits — at 3.92:1 and 3.39:1,
+  against the 4.5:1 that text needs. It is at full strength now.
+- The active nav item painted the signal fill on the accent wash,
+  which already contains that orange: 2.32:1, and effectively
+  invisible. It uses the dim signal now.
+- The field's boundary was the brand's rule colour at 1.48:1. An
+  input's fill is the page fill, so its rule is the only cue that
+  there is a field at all, and WCAG asks 3:1 of that cue. The field
+  draws its own `--input` now, and `--border` stays light, because
+  the rules around cards and dialogs are decorative.
+- The destructive button's hover was the fill at 90% opacity, which
+  is lighter than the solid fill; the dark theme's near-black label
+  measured 4.38:1 against it. The hover is its own token now,
+  darkening in the light theme and lightening in the dark one.
+
+`docs/contrast.md` has no misses left: every pairing the product
+renders is measured, and each one clears its threshold.
+
+### Fixed — the dashboard's root 404'd
+
+`/dashboard` redirected to `/dashboard/overview`, with the basePath
+already in it. Next prepends the basePath itself, so the reader landed
+on `/dashboard/dashboard/overview` — the 404 page. Every visitor to
+the dashboard's root got "404: This page could not be found." Three
+more links had the same defect.
+
+### Added — `DASHBOARD_ENABLED` does something
+
+It was documented, parsed and ignored. It now switches the dashboard
+off, and the router is always mounted so it can answer with a reason
+rather than FastAPI's bare 404.
+
+### Added — the live test suite
+
+A second Playwright project runs against the real FastAPI app — the
+real resolver, the real store, the real queue and worker — with a stub
+embedding endpoint that answers with deterministic vectors. It is the
+one that catches a resolver that has drifted away from the export,
+which no mocked test can.
+
 ## [0.2.1] — 2026-12-26
 
 ### Fixed — the xlrd version pin, and the comment that explained it
