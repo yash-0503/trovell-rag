@@ -99,6 +99,56 @@ how it was measured, and `docs/benchmark/headline.json` and
 fetches. If a number in the README disagrees with those two files, the
 files are right.
 
+## The dashboard
+
+`dashboard/` is a self-contained sub-project: Next.js, React,
+TypeScript, Tailwind. **A Python-only maintainer can ignore it
+entirely.** The Python package gains *zero* dependencies from it — Node
+is a build-time dependency and nothing else. The static export is
+copied into `trovell/static/dashboard/` at build time and shipped
+inside the wheel; the FastAPI app serves it at `/dashboard`.
+
+Two rules hold the boundary in place:
+
+* **The dashboard may not add a runtime dependency to the Python
+  package.** If a dashboard feature needs something the server does not
+  have, the server gets it — as an ordinary Python module, with tests.
+* **The export is not committed.** `dashboard/out/`,
+  `trovell/static/dashboard/` and `dashboard/.next/` are build output.
+  Commit `dashboard/src`, `package.json`, `package-lock.json` and the
+  config files.
+
+The Python side of the dashboard is two modules:
+`trovell/dashboard.py` (the static resolver) and
+`trovell/dashboard_api.py` (the `/api/*` routes).
+
+Working on it:
+
+```bash
+cd dashboard
+npm install
+npm run typecheck      # tsc --noEmit
+npm run lint           # eslint
+npm run build          # the export, into out/
+npm run build:python   # copies out/ into trovell/static/dashboard/
+npm run test:e2e       # Playwright, against a mocked API
+```
+
+The Playwright suite mocks the API at the network boundary, so it is
+fast and needs no Python. There is a second project that runs against
+the real app — the real resolver, the real store, the real worker,
+with a stub embedding endpoint — and it is the one that catches a
+resolver that has drifted away from the export:
+
+```bash
+cd dashboard
+TROVELL_LIVE=1 npm run test:e2e -- --project=live
+```
+
+CI runs the dashboard as its own job, and the release workflow builds
+the export before the wheel, so the published wheel always carries a
+dashboard.
+
 ## Versioning
 
 The version number is in two places, and both have to move together:

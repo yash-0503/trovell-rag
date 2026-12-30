@@ -303,7 +303,7 @@ function ObservabilityPageInner() {
                     <p className="font-mono text-[11px] tracking-label uppercase text-destructive">
                       {selected.error_type ?? 'Error'}
                     </p>
-                    <p className="mt-1 text-sm text-destructive/90">{selected.error_message}</p>
+                    <p className="mt-1 text-sm text-destructive">{selected.error_message}</p>
                   </div>
                 ) : null}
 

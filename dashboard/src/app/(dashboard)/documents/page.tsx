@@ -838,7 +838,7 @@ function DocumentSheet({
                   <p className="font-mono text-[11px] tracking-label uppercase text-destructive">
                     The ingest failed
                   </p>
-                  <p className="mt-1 text-sm text-destructive/90">{document_.error}</p>
+                  <p className="mt-1 text-sm text-destructive">{document_.error}</p>
                 </div>
               ) : null}
               <dl className="grid grid-cols-[9rem_1fr] gap-x-4 gap-y-2 text-sm">

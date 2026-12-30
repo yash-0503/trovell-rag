@@ -98,10 +98,19 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
                   aria-hidden
                   className={cn(
                     'absolute left-0 top-1/2 h-4 w-0.5 -translate-y-1/2 rounded-r-full transition-colors',
-                    active ? 'bg-primary' : 'bg-transparent',
+                    // The signal *fill* on the accent wash is 2.32:1 —
+                    // the wash already contains that orange. The dim
+                    // signal is the brand's signal-text colour, and it
+                    // clears 3:1 on both grounds.
+                    active ? 'bg-signal-dim dark:bg-signal' : 'bg-transparent',
                   )}
                 />
-                <Icon className={cn('size-4 shrink-0', active && 'text-primary')} />
+                <Icon
+                  className={cn(
+                    'size-4 shrink-0',
+                    active && 'text-signal-dim dark:text-signal',
+                  )}
+                />
                 <span className="truncate">{item.label}</span>
                 {item.planned ? (
                   /*

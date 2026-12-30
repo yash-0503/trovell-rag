@@ -1,9 +1,11 @@
 # Trovell Developer Dashboard — Working Notes
 
-**Status as of 2026-12-29.** Read this first; it is the handoff state.
+**Status as of 2026-12-30.** Read this first; it is the handoff state.
 
-Branch: `feature/dashboard-backend` (the backend stage is committed as
-`ab5098a`; the frontend and packaging stages are **not** committed).
+Branch: `feature/dashboard-backend`. The backend stage is committed as
+`ab5098a`, the frontend and packaging stages as `eed54ae`, and the
+closing stage (the docs, the Docker exposure fix and the live
+Playwright project) as the commit on top of it.
 
 The full design plan is at
 `~/.claude/plans/flickering-kindling-hollerith.md`.
@@ -36,14 +38,7 @@ New env vars: `META_DB_PATH`, `DASHBOARD_ENABLED`,
 `REQUEST_EVENTS_RETENTION_SECONDS`, `API_KEY_MANAGEMENT_ENABLED`,
 `TROVELL_ALLOW_NETWORK`.
 
-New tests: `tests/test_knowledge_bases.py`,
-`tests/test_dashboard_api.py`, `tests/test_dashboard_security.py`,
-`tests/test_telemetry.py`, `tests/test_client.py`.
-
-**Verified:** 876 Python tests pass; ruff clean; `mypy trovell` clean;
-the smoke test passes including the two new dashboard checks.
-
-### Frontend (built, NOT committed)
+### Frontend (committed, `eed54ae`)
 
 `dashboard/` — 57 source files, ~8,900 lines. Next.js 16 App Router,
 React 19, TS, Tailwind 4, shadcn/ui, lucide-react, ECharts, TanStack
@@ -53,11 +48,7 @@ All seven module routes build and prerender as static: `overview`,
 `knowledge-bases`, `documents`, `playground`, `observability`,
 `configuration`, `developers`.
 
-**Verified:** 35 Playwright tests pass (journey, responsive at two
-viewports, accessibility via axe-core over all seven routes); ESLint
-clean; `tsc --noEmit` clean; `next build` clean.
-
-### Packaging (done, NOT committed)
+### Packaging (committed, `eed54ae`)
 
 - `pyproject.toml`: `package-data` includes `static/dashboard/**`.
 - `MANIFEST.in`: `recursive-include trovell/static/dashboard *`.
@@ -71,60 +62,24 @@ clean; `tsc --noEmit` clean; `next build` clean.
 - `Dockerfile`: `META_DB_PATH=/data/trovell_meta.db`.
 - `.gitignore`: the dashboard's build output.
 
-**Verified:** the wheel carries all 57 dashboard files (27 JS assets).
+### The closing stage
 
----
+- **`docs/contrast.md`** — the measured contrast table, generated from
+  the tokens by `scripts/contrast_report.py` and kept honest by
+  `tests/test_dashboard_contrast.py`.
+- **README, CHANGELOG, CONTRIBUTING, SECURITY** — the dashboard's own
+  section, the changelog entry, the note that `dashboard/` is a
+  sub-project a Python-only maintainer can ignore, and the key model.
+- **The Docker exposure fix** — the container now tells the truth about
+  its bind address, the Compose stack names the exposure explicitly,
+  and the published ports are loopback-only.
+- **`dashboard/tests/e2e/live.spec.ts`** — the live Playwright project,
+  against the real FastAPI app with a stub embedder.
 
-## What is NOT done
-
-1. **Commit the frontend and packaging stages.** They are uncommitted
-   on `feature/dashboard-backend`.
-2. **The Docker `api` service** does not set `TROVELL_ALLOW_NETWORK=1`.
-   The container binds `0.0.0.0`, so the lifespan's network check will
-   **refuse to start** unless the env var is set. This is the one
-   thing that will break the container as it stands — set it in
-   `docker-compose.yml` (and note it in `.env.docker`).
-3. **`docs/contrast.md`** — the measured contrast table the plan calls
-   for. The values are in `dashboard/src/app/globals.css` comments and
-   in the memory file.
-4. **README + CHANGELOG** for the dashboard itself. The backend stage
-   updated the README's API/configuration/CLI tables; the dashboard
-   needs its own section.
-5. **`CONTRIBUTING.md`** — a note that the dashboard is a self-contained
-   sub-project a Python-only maintainer can ignore.
-6. **`SECURITY.md`** — the key model, and the fact that the dashboard
-   *shell* is unauthenticated while the data behind it is not.
-7. **The `live` Playwright project** — configured in
-   `playwright.config.ts` but `tests/e2e/live.spec.ts` does not exist.
-
----
-
-## The commands
-
-```bash
-# Python
-./venv/bin/python -m pytest tests/ -q
-./venv/bin/python -m ruff check trovell tests scripts
-./venv/bin/python -m mypy trovell
-./venv/bin/python scripts/smoke_test.py
-
-# Dashboard
-cd dashboard
-npm run typecheck
-npm run lint
-npm run build
-npm run build:python      # copies out/ into trovell/static/dashboard/
-./node_modules/.bin/playwright test    # NOT `npx playwright` — npx fetches a
-                                        # different version and the projects
-                                        # are not found
-```
-
-**Two gotchas that cost time:**
-- `rm -rf .next` before a build if a previous build was interrupted —
-  Next refuses to start ("Another next build process is already
-  running").
-- Run `npm install` from **inside** `dashboard/`. Running it from the
-  repo root creates a stray `node_modules/` in a Python repo.
+**Verified:** the Python suite passes; ruff clean; `mypy trovell`
+clean; the smoke test passes including the two dashboard checks; the
+mocked Playwright suites pass; the live Playwright project passes
+against the real app.
 
 ---
 
@@ -150,6 +105,48 @@ Frontend:
 - `Date.now()` in a query key → the query never settled.
 - The document table overflowed a phone by 301px.
 - Six accessibility violations (see the memory file).
+- **The basePath was doubled a second time, in the root redirect.**
+  `src/app/page.tsx` did `router.replace('/dashboard/overview')`, and
+  Next prepends the basePath itself — so `/dashboard` became
+  `/dashboard/dashboard/overview` and every visitor to the dashboard's
+  root got the 404 page. The other three hand-written hrefs (the
+  not-found page's link, the Overview's "Upload a document" and its
+  "Inspect") had the same defect. The mocked suite never visited the
+  root, so nothing caught it; there is now a test that loads
+  `/dashboard` and asserts where it lands.
+
+---
+
+## The commands
+
+```bash
+# Python
+./venv/bin/python -m pytest tests/ -q
+./venv/bin/python -m ruff check trovell tests scripts
+./venv/bin/python -m mypy trovell
+./venv/bin/python scripts/smoke_test.py
+
+# Dashboard
+cd dashboard
+npm run typecheck
+npm run lint
+npm run build
+npm run build:python      # copies out/ into trovell/static/dashboard/
+./node_modules/.bin/playwright test    # NOT `npx playwright` — npx fetches a
+                                        # different version and the projects
+                                        # are not found
+TROVELL_LIVE=1 ./node_modules/.bin/playwright test --project=live
+```
+
+**Three gotchas that cost time:**
+- `rm -rf .next` before a build if a previous build was interrupted —
+  Next refuses to start ("Another next build process is already
+  running").
+- Run `npm install` from **inside** `dashboard/`. Running it from the
+  repo root creates a stray `node_modules/` in a Python repo.
+- The live project's server binds a fixed port (3199). A socket left in
+  `TIME_WAIT` from the last run is not a port in use, and the check
+  has to set `SO_REUSEADDR` or it refuses to start for no reason.
 
 ---
 

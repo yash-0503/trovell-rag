@@ -7,6 +7,88 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added — the developer dashboard
+
+`trovell serve` now serves a dashboard at `/dashboard`. It shows what
+the corpus holds, what the pipeline has been doing, and gives a
+playground to try retrieval against it — without hand-crafting an API
+call.
+
+Seven modules: **Overview** (what the corpus holds and what the
+pipeline has been doing), **Knowledge bases**, **Documents** (upload,
+watch an ingest, read the parsed content and the chunks, reprocess,
+delete), **Playground** (a retrieval query, with the scores and the raw
+response), **Observability** (every request and every stage, with its
+duration and its request id), **Configuration** (the effective
+configuration, read-only, with what is supported and what is not) and
+**Developers** (API keys, usage, a quickstart, and a generated `curl`
+for every route).
+
+It is a Next.js application built with `output: 'export'`, so the
+static files ship inside the wheel and the FastAPI app serves them.
+There is no Node at runtime, no second process, and the Python package
+gains **zero** dependencies.
+
+Two things about the shape are deliberate. The entity lives in the
+query string, not the route — a knowledge base, a document and an
+event open as panels over `/dashboard/documents?doc=doc-42`, because a
+static export cannot prerender a route for an id it does not know yet,
+and the links are still real and still shareable. And the URL is the
+only state: one hook reads and writes it, so every page agrees on how
+the URL changes and the browser's back button works.
+
+### Added — the backend the dashboard reads
+
+The dashboard could not show most of what it shows, because the
+backend did not have it yet. New in the Python package:
+
+- `trovell/meta_store.py` — the metadata store: knowledge bases,
+  document rows, request events and counters.
+- `trovell/filters.py` — one portable filter spec, compiled per
+  backend, and a `filter=` argument on `VectorDBAdapter.search()` in
+  all three stores.
+- `trovell/telemetry.py` — a request id, a `span()` helper and a
+  background writer. The writer counts dropped spans and write
+  failures and persists both, so an incomplete trace is visibly
+  incomplete rather than quietly short.
+- `trovell/keys.py` — managed API keys, off by default.
+- `trovell/client.py` — a thin synchronous `httpx` client, so
+  "Python SDK" in the docs points at something real.
+- `trovell/migration.py` and `trovell reindex-documents` — a one-time
+  migration of a legacy corpus into a default knowledge base. The
+  chunks are the truth: they are re-tagged, not just labelled.
+- `trovell/dashboard_api.py` — the `/api/*` surface, all of it
+  additive. No existing endpoint changes its method, its path, its
+  body or its response keys.
+
+New environment variables: `META_DB_PATH`, `DASHBOARD_ENABLED`,
+`RETAIN_SOURCE_BYTES`, `REQUEST_EVENTS_ENABLED`,
+`REQUEST_EVENTS_RETENTION_SECONDS`, `API_KEY_MANAGEMENT_ENABLED`.
+
+### Changed — serving on the network takes two things
+
+Serving on a non-loopback address now requires **both** an `API_KEY`
+and an explicit `TROVELL_ALLOW_NETWORK=1`. Neither alone is enough: a
+key is a speed bump, and the switch on its own is an accident waiting
+to happen. The refusal happens before the server starts accepting
+traffic, not after.
+
+The container now tells the truth about its own bind address
+(`TROVELL_BIND=0.0.0.0`), so the check applies to it as well. The
+Compose stack sets `TROVELL_ALLOW_NETWORK=1` explicitly and keeps its
+API key in `.env.docker`; its published ports are bound to the
+host's loopback, so the stack is local unless you say otherwise.
+
+### Added — the contrast table
+
+`docs/contrast.md` measures every text/background pair the dashboard
+uses, in both themes, against the WCAG thresholds. The brand palette
+failed four of them, and the tokens carry the corrected values: the
+muted foreground is darkened, signal orange is a fill rather than text
+on paper, primary buttons are dark on orange rather than white, and
+the focus ring is tuned per ground. The table is generated from the
+tokens and checked by a test, so it cannot drift away from them.
+
 ## [0.2.1] — 2026-12-26
 
 ### Fixed — the xlrd version pin, and the comment that explained it

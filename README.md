@@ -281,6 +281,51 @@ corpus built with mixed strategies stays auditable.
 
 ---
 
+## The dashboard
+
+`trovell serve` also serves a developer dashboard at
+**http://localhost:8000/dashboard**. It ships inside the wheel, so
+there is nothing to install, no Node at runtime and no second process
+— it is static files, served by the same FastAPI app as the API.
+
+```bash
+trovell serve
+# then open http://localhost:8000/dashboard
+```
+
+| Module | What it is for |
+|---|---|
+| **Overview** | What the corpus holds, and what the pipeline has been doing |
+| **Knowledge bases** | Create, rename and delete the groups documents are searched in |
+| **Documents** | Upload, watch an ingest, read the parsed content and the chunks, reprocess, delete |
+| **Playground** | Run a retrieval query against the corpus, with the scores and the raw response |
+| **Observability** | Every request and every stage, with its duration, its request id and its error |
+| **Configuration** | The effective configuration, read-only, with what is supported and what is not |
+| **Developers** | API keys, usage, a quickstart and a generated `curl` for every route |
+
+Two things about it are worth knowing before you use it.
+
+**The shell is open; the data is not.** The dashboard's own files are
+static and hold nothing, so they are served without a key — the shell
+has to load before a key can be typed in. Everything behind it (the
+`/api/*` routes, `/search`, `/ingest`, `/jobs`) is behind the bearer
+gate like everything else. If the server has no `API_KEY` set, the
+dashboard says so on every page, because every endpoint is open then.
+
+**The key is kept in memory.** It is used for the page and forgotten
+when the tab closes, unless you ask for it to be kept for the session
+— which is `sessionStorage`, not `localStorage`. It is never put in a
+URL and never logged.
+
+The dashboard reads a small metadata store (`META_DB_PATH`) that
+holds the knowledge bases, the document rows and the request events.
+It is a separate file from the corpus, and the worker writes to it as
+well — so it has to be on the same volume as the job queue in a
+container deployment, or the API and the worker will have two
+different views of the same corpus.
+
+---
+
 ## Configuration
 
 Every setting is an environment variable. Put them in `.env` (run

@@ -252,7 +252,7 @@ export default function OverviewPage() {
                       <ArrowUpRightIcon className="size-3" />
                     </Link>
                   </div>
-                  <p className="mt-1 text-sm text-destructive/90">
+                  <p className="mt-1 text-sm text-destructive">
                     {event.error_message ?? event.error_type ?? 'Unknown error'}
                   </p>
                   <p className="mt-1">
