@@ -149,6 +149,50 @@ embedding endpoint that answers with deterministic vectors. It is the
 one that catches a resolver that has drifted away from the export,
 which no mocked test can.
 
+It now also checks what the plan asked it to check: that the Overview
+numbers on the screen are the numbers the API returns, and that the
+durations in the Observability timeline are the durations the server
+recorded.
+
+### Fixed — six dashboard source files that were never committed
+
+`.gitignore` had `lib/` — a Python packaging ignore for a root-level
+build directory — and an unanchored pattern matches at any depth. It
+caught `dashboard/src/lib/`, which is source: the API client, the
+query keys, the types, the formatters and `cn()`.
+
+The dashboard could not be built from a fresh clone of the
+repository: `next build` failed with "Could not find module
+'@/lib/api/client'". The ignore patterns are anchored to the
+repository root now, and the files are tracked.
+
+### Fixed — the knowledge-base filter had no per-backend tests
+
+One `ChunkFilter` spec is compiled per backend — into a Qdrant filter
+and into a SQL fragment for pgvector. Neither compiler had a test;
+the spec was only ever exercised against the local SQLite store. A bug
+in either would still pass every test while leaking chunks across
+knowledge bases in the two backends people actually deploy.
+
+Both compilers are now covered, and the portable predicate is tested
+against Python alone.
+
+### Fixed — accessibility was checked in one theme
+
+The suite ran axe-core over every route in the light theme only. The
+dark theme had a real violation: the destructive badge was 4.48:1
+against the 4.5:1 that text needs. The dark theme's destructive
+colour is `#eb7360` now, and the contrast table measures the
+destructive tint over the card as well as over the page, because that
+is where the badge sits.
+
+### Fixed — the stage timeline never drew the request
+
+`STAGE_ORDER` did not list the `http` stage, so a request panel
+showed no total, and the timeline's bars were scaled against a
+half-millisecond stage rather than against the request. The request's
+own duration is the first row now.
+
 ## [0.2.1] — 2026-12-26
 
 ### Fixed — the xlrd version pin, and the comment that explained it

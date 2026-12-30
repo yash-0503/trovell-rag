@@ -5,7 +5,7 @@ below is the state of the work and what is left; nothing below needs
 re-deriving.
 
 Branch: `feature/dashboard-backend`. The last commit on it is
-`c5f5f54`. Nothing is uncommitted except the scratch files listed at
+`ca06960`. Nothing is uncommitted except the scratch files listed at
 the very bottom.
 
 ---
@@ -24,15 +24,17 @@ handoff are done, plus six things found along the way.
 | `97d1fb2` | The two contrast fixes, `docs/contrast.md`, and the README/CHANGELOG/CONTRIBUTING/SECURITY work |
 | `4820c5b` | This handoff |
 | `c5f5f54` | The five broken row-menu dialogs, and the last two contrast misses |
+| `ca06960` | The six source files that were never committed, the filter contract tests, axe in both themes, the live assertions |
 
-**Verified at the last commit:** 890 Python tests pass; ruff clean;
-`mypy trovell` clean; the smoke test passes; 39 mocked Playwright
-tests pass; 7 live Playwright tests pass against the real app; the
-contrast table has no misses left.
+**Verified at the last commit:** 924 Python tests pass; ruff clean;
+`mypy trovell` clean; the smoke test passes; 46 mocked Playwright
+tests pass; 9 live Playwright tests pass against the real app; the
+contrast table has no misses left; a fresh clone of the repository
+builds the dashboard.
 
 ---
 
-## The six things found after the handoff
+## The nine things found after the handoff
 
 ### 1. The dashboard's root 404'd (you reported this)
 
@@ -118,6 +120,44 @@ hidden immediately — and then asserts the dialog is still there.
 `docs/contrast.md` now has **no misses**: every pairing the product
 renders is measured, and each one clears its threshold.
 
+### 7. Six dashboard source files were never committed
+
+`.gitignore` had `lib/` — a Python packaging ignore for a root-level
+build directory — and an unanchored pattern matches at any depth. It
+caught `dashboard/src/lib/`, which is *source*: the API client, the
+query keys, the types, the formatters and `cn()`.
+
+**A fresh clone of the repository could not build the dashboard.**
+`next build` failed with "Could not find module
+'@/lib/api/client'", so the `dashboard` CI job must have been
+failing on every push since `eed54ae`. The patterns are anchored to
+the repository root now.
+
+### 8. The knowledge-base filter had no per-backend tests
+
+`_qdrant_filter()` and `_pg_filter()` — the two compilers that turn
+one `ChunkFilter` spec into a Qdrant filter and a SQL fragment — had
+**zero** tests. The spec was only ever exercised against the local
+SQLite store. A bug in either would pass every test while leaking
+chunks across knowledge bases in the two backends people actually
+deploy.
+
+`tests/test_filter_contract.py` covers both compilers and the
+portable predicate. Breaking either compiler on purpose fails it.
+
+### 9. Accessibility was checked in one theme, and the timeline drew no request
+
+- The a11y spec looped the seven routes once, in light. The dark
+  theme had a real violation: the destructive badge was 4.48:1
+  against the 4.5:1 text needs — it missed by 0.02. The dark theme's
+  destructive is `#eb7360` now, and the contrast table measures the
+  tint over the card as well as over the page, because that is where
+  the badge sits.
+- `STAGE_ORDER` did not list the `http` stage, so a request panel
+  showed no total and the bars were scaled against a
+  half-millisecond stage rather than the request. `http` is first
+  now.
+
 ---
 
 ## What is left
@@ -135,12 +175,20 @@ in rough order of value:
    hand-maintained (`PAIRS` and `MISSES`), not derived from the JSX.
    A pair that appears in the code but not in the list is not
    measured. Deriving it would need a JSX-aware scan; the hand list
-   is deliberate and readable.
-3. **The dashboard's two "Stage 2" modules** (Configuration and
+   is deliberate and readable. **axe-core is the backstop**: it checks
+   every route in both themes, and it caught the one real violation
+   the table missed — but only for the pairs the browser can see.
+3. **The branch has never been pushed.** All eleven commits are
+   local, so CI has never run on any of them — which is why a
+   build-breaking `.gitignore` sat in the tree through two commits
+   and a review. `git push -u origin feature/dashboard-backend` is
+   the first thing to do, and then read the `dashboard` job's result
+   rather than assuming it is green.
+4. **The dashboard's two "Stage 2" modules** (Configuration and
    Developers) are marked planned in the sidebar and read from
    `/api/config` and `/api/keys`. The plan's Stage 5 says they should
    be full modules; they are read-only inspectors today.
-4. **A release.** The version is still `0.2.1`; the dashboard's
+5. **A release.** The version is still `0.2.1`; the dashboard's
    changelog entry sits under `[Unreleased]`. Cutting `0.3.0` is the
    user's call — the versioning table in CONTRIBUTING.md says a new
    feature is a minor bump.
