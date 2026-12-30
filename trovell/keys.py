@@ -79,11 +79,16 @@ class KeyStore:
     def __init__(self, db_path: str = "trovell_meta.db") -> None:
         self.db_path = db_path
         self._lock = threading.Lock()
-        self._conn: Optional[sqlite3.Connection] = None
+        # One connection per thread, as in `meta_store` and
+        # `local_store`: a single sqlite3 connection shared between
+        # threads is not safe, and this store is read from request
+        # threads while the telemetry writer is writing.
+        self._local = threading.local()
         self._ensure_schema()
 
     def _connect(self) -> sqlite3.Connection:
-        if self._conn is None:
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
             parent = os.path.dirname(os.path.abspath(self.db_path))
             if parent and not os.path.isdir(parent):
                 os.makedirs(parent, exist_ok=True)
@@ -92,8 +97,8 @@ class KeyStore:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA busy_timeout=10000")
             conn.execute("PRAGMA synchronous=NORMAL")
-            self._conn = conn
-        return self._conn
+            self._local.conn = conn
+        return conn
 
     def _ensure_schema(self) -> None:
         conn = self._connect()
@@ -219,11 +224,13 @@ class KeyStore:
         }
 
     def close(self) -> None:
-        if self._conn is not None:
+        """Close this thread's connection."""
+        conn = getattr(self._local, "conn", None)
+        if conn is not None:
             try:
-                self._conn.close()
+                conn.close()
             finally:
-                self._conn = None
+                self._local.conn = None
 
 
 def constant_time_equals(a: str, b: str) -> bool:

@@ -143,19 +143,31 @@ class MetaStore:
     def __init__(self, db_path: str = "trovell_meta.db") -> None:
         self.db_path = db_path
         self._lock = threading.Lock()
-        self._conn: Optional[sqlite3.Connection] = None
+        # One connection *per thread*, not one for the process.
+        #
+        # The telemetry writer is a background thread that writes while
+        # a request thread reads, and a single sqlite3.Connection
+        # shared between them is not safe: one thread's statement can
+        # be reset underneath the other's cursor, and sqlite3 raises
+        # "bad parameter or other API misuse" when that happens. It is
+        # intermittent, and it happens on the busiest server.
+        #
+        # WAL is what makes this cheap — a reader does not block the
+        # writer, and the writer does not block the readers.
+        self._local = threading.local()
         self._ensure_schema()
 
     # -- connection ----------------------------------------------------
 
     def _connect(self) -> sqlite3.Connection:
-        """The one connection, opened on first use.
+        """This thread's connection, opened on first use.
 
         WAL lets the API process read while the worker writes, which is
         the whole point of putting this in its own file: the queue's
         write lock and the metadata's write lock never contend.
         """
-        if self._conn is None:
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
             parent = os.path.dirname(os.path.abspath(self.db_path))
             if parent and not os.path.isdir(parent):
                 os.makedirs(parent, exist_ok=True)
@@ -164,8 +176,8 @@ class MetaStore:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA busy_timeout=10000")
             conn.execute("PRAGMA synchronous=NORMAL")
-            self._conn = conn
-        return self._conn
+            self._local.conn = conn
+        return conn
 
     def _ensure_schema(self) -> None:
         conn = self._connect()
@@ -594,8 +606,15 @@ class MetaStore:
     # -- lifecycle ----------------------------------------------------------
 
     def close(self) -> None:
-        if self._conn is not None:
+        """Close this thread's connection.
+
+        A thread that has used the store holds its own connection, and
+        only that thread can close it — so this closes the caller's and
+        leaves the others to be reclaimed when their threads end.
+        """
+        conn = getattr(self._local, "conn", None)
+        if conn is not None:
             try:
-                self._conn.close()
+                conn.close()
             finally:
-                self._conn = None
+                self._local.conn = None
