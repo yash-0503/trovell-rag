@@ -250,6 +250,13 @@ PAIRS: list[Pair] = [
      ("secondary", 0.80), ("background", None), TEXT_AA, "the secondary button, hovered"),
     ("destructive-foreground / destructive", ("destructive-foreground", None),
      ("destructive", None), ("popover", None), TEXT_AA, "the destructive button in a dialog"),
+    ("destructive-foreground / destructive hover", ("destructive-foreground", None),
+     ("destructive-hover", None), ("popover", None), TEXT_AA,
+     "the destructive button, hovered"),
+    ("input / background", ("input", None), ("background", None),
+     ("background", None), NON_TEXT_AA, "the input, select and textarea boundary"),
+    ("input / popover", ("input", None), ("popover", None),
+     ("background", None), NON_TEXT_AA, "the same boundary, inside a dialog"),
     ("focus ring / background", ("ring", None), ("background", None),
      ("background", None), NON_TEXT_AA, "the focus outline on the page ground"),
     ("focus ring / accent", ("ring", None), ("accent", None),
@@ -272,22 +279,7 @@ PAIRS: list[Pair] = [
 # Pairings that fall short of their threshold. Each is a real rendering in the
 # product, so the report measures it and names it rather than hiding it.
 # (label, foreground, background, ground, threshold, where, why it misses)
-MISSES: list[tuple[str, AnySpec, AnySpec, AnySpec, float, str, str]] = [
-    (
-        "destructive-foreground / destructive (90%)", ("destructive-foreground", None),
-        ("destructive", 0.90), ("popover", None), TEXT_AA, "the destructive button, hovered",
-        "The 90% fill is lighter than the solid one, so the dark label loses "
-        "contrast against it.",
-    ),
-    (
-        "border / background", ("border", None), ("background", None),
-        ("background", None), NON_TEXT_AA, "the input, select and textarea boundary",
-        "The rule colour is a hairline, but the input's fill is the page fill, so "
-        "the border is the only cue that there is a field at all. WCAG 1.4.11 asks "
-        "3:1 of that cue. The borders around dialogs and cards are decorative, and "
-        "decorative borders are exempt.",
-    ),
-]
+MISSES: list[tuple[str, AnySpec, AnySpec, AnySpec, float, str, str]] = []
 
 
 # --- the report -----------------------------------------------------------
@@ -355,10 +347,10 @@ def render(themes) -> str:
     lines.append(
         "The threshold column says what each pair is judged against: "
         f"{TEXT_AA:.1f}:1 for text (WCAG 1.4.3) and {NON_TEXT_AA:.1f}:1 for the "
-        "focus ring and the icons (WCAG 1.4.11). The only large text in the product "
-        "is the 24px metric number, and it uses the `foreground / background` "
-        f"pairing, which clears {TEXT_AA:.1f}:1 as well — so no row needs the "
-        "relaxed 3:1 threshold."
+        "focus ring, the icons and the field boundary (WCAG 1.4.11). The only large "
+        "text in the product is the 24px metric number, and it uses the "
+        "`foreground / background` pairing, which clears 4.5:1 as well — so no row "
+        "needs the relaxed 3:1 threshold."
     )
     lines.append("")
     lines.append("Where each pair comes from:")
@@ -456,6 +448,45 @@ def render(themes) -> str:
     )
     lines.append("")
 
+    lines.append("## Two more, found the same way")
+    lines.append("")
+    lines.append(
+        "The two above were found by measuring the product. These two were found "
+        "the same way, in the pairings the product had left unmeasured."
+    )
+    lines.append("")
+    lines.append(
+        f"7. **The field's boundary is a token of its own.** An input's fill is the "
+        "page fill, so the rule around it is the only cue that there is a field at "
+        "all, and WCAG 1.4.11 asks 3:1 of that cue. The rule was the brand's "
+        f"`--color-rule`, which measures "
+        f"{measure(light, ('border', None), ('background', None)):.2f}:1 on the "
+        "paper ground. The field now draws its own `--input`, which measures "
+        f"{value('input / background', 'light'):.2f}:1 on the paper ground and "
+        f"{value('input / popover', 'light'):.2f}:1 inside a dialog in the light "
+        f"theme, and {value('input / background', 'dark'):.2f}:1 and "
+        f"{value('input / popover', 'dark'):.2f}:1 in the dark one. `--border` "
+        "stays light, because the rules around cards, dialogs and tables are "
+        "decorative and decorative borders are exempt."
+    )
+    lines.append("")
+    lines.append(
+        f"8. **The destructive button's hover is a token of its own.** The fill was "
+        "reduced to 90% opacity on hover, which is lighter than the solid fill, and "
+        "the dark theme's near-black label lost contrast against it: "
+        f"{measure(light, ('destructive-foreground', None), ('destructive', 0.90), ('popover', None)):.2f}:1 "
+        f"in the light theme and "
+        f"{measure(dark, ('destructive-foreground', None), ('destructive', 0.90), ('popover', None)):.2f}:1 "
+        "in the dark one, against the 4.5:1 that text needs. The two themes put "
+        "the label on opposite sides of the fill — the light theme's label is "
+        "near-white and the dark theme's is near-black — so one opacity cannot "
+        "serve both. The hover is `--destructive-hover` now: it darkens in the "
+        "light theme and lightens in the dark one, and measures "
+        f"{value('destructive-foreground / destructive hover', 'light'):.2f}:1 and "
+        f"{value('destructive-foreground / destructive hover', 'dark'):.2f}:1."
+    )
+    lines.append("")
+
     lines.append("## The accent wash")
     lines.append("")
     lines.append(
@@ -503,17 +534,23 @@ def render(themes) -> str:
 
     lines.append("## Known misses")
     lines.append("")
-    lines.append(
-        "These pairings fall short of the threshold the table uses. Each one is a "
-        "real rendering in the product, so it is measured and named here rather than "
-        "quietly dropped."
-    )
-    lines.append("")
-    for label, _fg, _bg, _ground, threshold, where, why in MISSES:
+    if MISSES:
         lines.append(
-            f"- **{label}** — {value(label, 'light'):.2f}:1 light, "
-            f"{value(label, 'dark'):.2f}:1 dark, against {threshold:.1f}:1. "
-            f"It is {where}. {why}"
+            "These pairings fall short of the threshold the table uses. Each one is "
+            "a real rendering in the product, so it is measured and named here "
+            "rather than quietly dropped."
+        )
+        lines.append("")
+        for label, _fg, _bg, _ground, threshold, where, why in MISSES:
+            lines.append(
+                f"- **{label}** — {value(label, 'light'):.2f}:1 light, "
+                f"{value(label, 'dark'):.2f}:1 dark, against {threshold:.1f}:1. "
+                f"It is {where}. {why}"
+            )
+    else:
+        lines.append(
+            "There are none. Every pairing the product renders is measured above, "
+            "and each one clears the threshold it is judged against."
         )
     lines.append("")
 

@@ -158,6 +158,43 @@ test('an unknown path is a 404 page, not the shell', async ({ page }) => {
   await expect(page.getByText('404', { exact: true }).first()).toBeVisible();
 });
 
+test('a delete confirmation opens from the row menu', async ({ page }) => {
+  await page.goto('/dashboard/knowledge-bases');
+
+  await page.getByRole('button', { name: 'Actions for Handbook' }).click();
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+
+  // The confirmation has to outlive the menu. A dialog rendered
+  // inside the dropdown's tree is unmounted with it — the menu's exit
+  // animation ends and takes the subtree, and the dialog with it.
+  //
+  // The wait is for the menu to leave the DOM, not to become hidden:
+  // the dialog is in the tree while the menu is closing, and an
+  // assertion that runs in that window passes on the bug.
+  await expect(page.locator('[data-slot="dropdown-menu-content"]')).toHaveCount(0);
+  await expect(page.getByRole('alertdialog')).toBeVisible();
+  await expect(page.getByText('Delete Handbook?', { exact: true })).toBeVisible();
+
+  // The delete needs the name typed back, so it cannot be fired by
+  // accident.
+  const confirm = page.getByRole('button', { name: 'Delete', exact: true });
+  await expect(confirm).toBeDisabled();
+  await page.getByLabel('Type the name to confirm').fill('Handbook');
+  await expect(confirm).toBeEnabled();
+});
+
+test('a document delete confirmation opens from the row menu', async ({ page }) => {
+  await page.goto('/dashboard/documents');
+
+  await page.getByRole('button', { name: 'Actions for policy.pdf' }).click();
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+
+  // The menu is waited out first — see the test above.
+  await expect(page.locator('[data-slot="dropdown-menu-content"]')).toHaveCount(0);
+  await expect(page.getByRole('alertdialog')).toBeVisible();
+  await expect(page.getByText('Delete policy.pdf?', { exact: true })).toBeVisible();
+});
+
 test('the sidebar navigates between the modules', async ({ page }) => {
   await page.goto('/dashboard/overview');
 

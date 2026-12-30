@@ -92,6 +92,16 @@ function DocumentsPageInner() {
   const [status, setStatus] = React.useState('all');
   const [kb, setKb] = React.useState('all');
   const [page, setPage] = React.useState(0);
+  // The dialogs are rendered by the page, not by the menu items that
+  // open them: a dialog inside the dropdown's tree is unmounted with
+  // the dropdown when the menu closes, and it closes itself before it
+  // can be seen. See DeleteDocumentDialog.
+  const [dialog, setDialog] = React.useState<
+    | { kind: 'delete'; docId: string; name: string }
+    | { kind: 'reprocess'; docId: string; name: string; sourceAvailable: boolean }
+    | { kind: 'retry'; docId: string; name: string }
+    | null
+  >(null);
 
   const knowledgeBases = useQuery({
     queryKey: queryKeys.knowledgeBases,
@@ -299,14 +309,36 @@ function DocumentsPageInner() {
                           Open
                         </DropdownMenuItem>
                         {document.status === 'failed' ? (
-                          <RetryItem docId={document.doc_id} name={document.filename ?? ''} />
+                          <RetryItem
+                            onRetry={() =>
+                              setDialog({
+                                kind: 'retry',
+                                docId: document.doc_id,
+                                name: document.filename ?? '',
+                              })
+                            }
+                          />
                         ) : null}
                         <ReprocessItem
-                          docId={document.doc_id}
-                          name={document.filename ?? ''}
                           sourceAvailable={document.source_available}
+                          onReprocess={() =>
+                            setDialog({
+                              kind: 'reprocess',
+                              docId: document.doc_id,
+                              name: document.filename ?? '',
+                              sourceAvailable: document.source_available,
+                            })
+                          }
                         />
-                        <DeleteItem docId={document.doc_id} name={document.filename ?? ''} />
+                        <DeleteItem
+                          onDelete={() =>
+                            setDialog({
+                              kind: 'delete',
+                              docId: document.doc_id,
+                              name: document.filename ?? '',
+                            })
+                          }
+                        />
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </TableCell>
@@ -375,6 +407,31 @@ function DocumentsPageInner() {
         onTabChange={(next) => setParams({ tab: next })}
         onClose={() => setParams({ doc: null, tab: null })}
       />
+
+      {dialog?.kind === 'delete' ? (
+        <DeleteDocumentDialog
+          docId={dialog.docId}
+          name={dialog.name}
+          onClose={() => setDialog(null)}
+        />
+      ) : null}
+
+      {dialog?.kind === 'reprocess' ? (
+        <ReprocessDocumentDialog
+          docId={dialog.docId}
+          name={dialog.name}
+          sourceAvailable={dialog.sourceAvailable}
+          onClose={() => setDialog(null)}
+        />
+      ) : null}
+
+      {dialog?.kind === 'retry' ? (
+        <RetryDocumentDialog
+          docId={dialog.docId}
+          name={dialog.name}
+          onClose={() => setDialog(null)}
+        />
+      ) : null}
     </div>
   );
 }
@@ -410,16 +467,42 @@ function StatusBadge({ status }: { status: string }) {
   return <Badge variant="outline">Pending</Badge>;
 }
 
-function DeleteItem({ docId, name }: { docId: string; name: string }) {
+/**
+ * The menu item that starts a delete.
+ *
+ * It opens nothing itself: the dialog lives on the page, because a
+ * dialog rendered inside the dropdown's tree is unmounted the moment
+ * the menu closes — which is the same moment the dialog opens.
+ */
+function DeleteItem({ onDelete }: { onDelete: () => void }) {
+  return (
+    <DropdownMenuItem onSelect={onDelete} className="text-destructive">
+      <TrashIcon />
+      Delete
+    </DropdownMenuItem>
+  );
+}
+
+/**
+ * The delete confirmation, rendered by the page.
+ */
+function DeleteDocumentDialog({
+  docId,
+  name,
+  onClose,
+}: {
+  docId: string;
+  name: string;
+  onClose: () => void;
+}) {
   const queryClient = useQueryClient();
-  const [open, setOpen] = React.useState(false);
 
   const remove = useMutation({
     mutationFn: () => api.deleteDocument(docId),
     onSuccess: (result) => {
-      setOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['documents'] });
       toast.success(`Deleted “${name}”. ${result.chunks_deleted} chunk(s) removed.`);
+      onClose();
     },
     onError: (error) => {
       toast.error((error as { detail?: string })?.detail ?? 'Could not delete it.');
@@ -427,53 +510,69 @@ function DeleteItem({ docId, name }: { docId: string; name: string }) {
   });
 
   return (
-    <>
-      <DropdownMenuItem onSelect={() => setOpen(true)} className="text-destructive">
-        <TrashIcon />
-        Delete
-      </DropdownMenuItem>
-      <AlertDialog open={open} onOpenChange={setOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete {name}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              The document and its chunks are removed from the corpus. There is no undo.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => remove.mutate()}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </>
+    <AlertDialog open onOpenChange={(next) => { if (!next) onClose(); }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Delete {name}?</AlertDialogTitle>
+          <AlertDialogDescription>
+            The document and its chunks are removed from the corpus. There is no undo.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            onClick={() => remove.mutate()}
+            className="bg-destructive text-destructive-foreground hover:bg-destructive-hover"
+          >
+            Delete
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
 /**
- * Reprocess.
+ * The menu item that starts a re-process.
+ *
+ * It opens nothing itself — the dialog lives on the page. See
+ * DeleteDocumentDialog for why.
+ */
+function ReprocessItem({
+  sourceAvailable,
+  onReprocess,
+}: {
+  sourceAvailable: boolean;
+  onReprocess: () => void;
+}) {
+  return (
+    <DropdownMenuItem onSelect={onReprocess}>
+      <RefreshCwIcon />
+      {sourceAvailable ? 'Reprocess' : 'Re-upload & reprocess'}
+    </DropdownMenuItem>
+  );
+}
+
+/**
+ * The re-process confirmation, rendered by the page.
  *
  * Two cases, and they are not the same thing. When the source was
  * retained, the document can be re-processed as it is. When it was
  * not, the file has to be uploaded again — and the UI says so
  * rather than offering a one-click action that cannot work.
  */
-function ReprocessItem({
+function ReprocessDocumentDialog({
   docId,
   name,
   sourceAvailable,
+  onClose,
 }: {
   docId: string;
   name: string;
   sourceAvailable: boolean;
+  onClose: () => void;
 }) {
   const queryClient = useQueryClient();
-  const [open, setOpen] = React.useState(false);
   const [file, setFile] = React.useState<File | null>(null);
 
   const reprocess = useMutation({
@@ -483,10 +582,9 @@ function ReprocessItem({
       return api.reprocessDocument(docId, form);
     },
     onSuccess: () => {
-      setOpen(false);
-      setFile(null);
       void queryClient.invalidateQueries({ queryKey: ['documents'] });
       toast.success(`Re-processing “${name}”.`);
+      onClose();
     },
     onError: (error) => {
       toast.error((error as { detail?: string })?.detail ?? 'Could not re-process it.');
@@ -494,61 +592,80 @@ function ReprocessItem({
   });
 
   return (
-    <>
-      <DropdownMenuItem onSelect={() => setOpen(true)}>
-        <RefreshCwIcon />
-        {sourceAvailable ? 'Reprocess' : 'Re-upload & reprocess'}
-      </DropdownMenuItem>
-      <AlertDialog open={open} onOpenChange={setOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {sourceAvailable ? `Reprocess ${name}?` : `Re-upload and reprocess ${name}?`}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {sourceAvailable ? (
-                <>
-                  The document is parsed and chunked again from its retained source. The
-                  chunks it currently has are replaced.
-                </>
-              ) : (
-                <>
-                  The original bytes of this document were not retained, so it cannot be
-                  re-processed without uploading the file again. Choose the file to
-                  replace it.
-                </>
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {!sourceAvailable ? (
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="reprocess-file">The document</Label>
-              <input
-                id="reprocess-file"
-                type="file"
-                onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-                className="text-sm file:mr-3 file:rounded-sm file:border-0 file:bg-muted file:px-2.5 file:py-1.5 file:text-sm file:font-medium"
-              />
-            </div>
-          ) : null}
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={!sourceAvailable && !file}
-              onClick={() => reprocess.mutate()}
-            >
-              {sourceAvailable ? 'Reprocess' : 'Upload and reprocess'}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </>
+    <AlertDialog open onOpenChange={(next) => { if (!next) onClose(); }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {sourceAvailable ? `Reprocess ${name}?` : `Re-upload and reprocess ${name}?`}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {sourceAvailable ? (
+              <>
+                The document is parsed and chunked again from its retained source. The
+                chunks it currently has are replaced.
+              </>
+            ) : (
+              <>
+                The original bytes of this document were not retained, so it cannot be
+                re-processed without uploading the file again. Choose the file to
+                replace it.
+              </>
+            )}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {!sourceAvailable ? (
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="reprocess-file">The document</Label>
+            <input
+              id="reprocess-file"
+              type="file"
+              onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+              className="text-sm file:mr-3 file:rounded-sm file:border-0 file:bg-muted file:px-2.5 file:py-1.5 file:text-sm file:font-medium"
+            />
+          </div>
+        ) : null}
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            disabled={!sourceAvailable && !file}
+            onClick={() => reprocess.mutate()}
+          >
+            {sourceAvailable ? 'Reprocess' : 'Upload and reprocess'}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
-function RetryItem({ docId, name }: { docId: string; name: string }) {
+/**
+ * The menu item that starts a retry.
+ *
+ * It opens nothing itself — the dialog lives on the page. See
+ * DeleteDocumentDialog for why.
+ */
+function RetryItem({ onRetry }: { onRetry: () => void }) {
+  return (
+    <DropdownMenuItem onSelect={onRetry}>
+      <RefreshCwIcon />
+      Retry
+    </DropdownMenuItem>
+  );
+}
+
+/**
+ * The retry confirmation, rendered by the page.
+ */
+function RetryDocumentDialog({
+  docId,
+  name,
+  onClose,
+}: {
+  docId: string;
+  name: string;
+  onClose: () => void;
+}) {
   const queryClient = useQueryClient();
-  const [open, setOpen] = React.useState(false);
   const [file, setFile] = React.useState<File | null>(null);
 
   const retry = useMutation({
@@ -558,10 +675,9 @@ function RetryItem({ docId, name }: { docId: string; name: string }) {
       return api.retryDocument(docId, form);
     },
     onSuccess: () => {
-      setOpen(false);
-      setFile(null);
       void queryClient.invalidateQueries({ queryKey: ['documents'] });
       toast.success(`Retrying “${name}”.`);
+      onClose();
     },
     onError: (error) => {
       toast.error((error as { detail?: string })?.detail ?? 'Could not retry it.');
@@ -569,36 +685,30 @@ function RetryItem({ docId, name }: { docId: string; name: string }) {
   });
 
   return (
-    <>
-      <DropdownMenuItem onSelect={() => setOpen(true)}>
-        <RefreshCwIcon />
-        Retry
-      </DropdownMenuItem>
-      <AlertDialog open={open} onOpenChange={setOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Retry {name}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              The ingest runs again. If the original bytes were not retained, upload the
-              file again to retry it.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="retry-file">The document (if it was not retained)</Label>
-            <input
-              id="retry-file"
-              type="file"
-              onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-              className="text-sm file:mr-3 file:rounded-sm file:border-0 file:bg-muted file:px-2.5 file:py-1.5 file:text-sm file:font-medium"
-            />
-          </div>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => retry.mutate()}>Retry</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </>
+    <AlertDialog open onOpenChange={(next) => { if (!next) onClose(); }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Retry {name}?</AlertDialogTitle>
+          <AlertDialogDescription>
+            The ingest runs again. If the original bytes were not retained, upload the
+            file again to retry it.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="retry-file">The document (if it was not retained)</Label>
+          <input
+            id="retry-file"
+            type="file"
+            onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+            className="text-sm file:mr-3 file:rounded-sm file:border-0 file:bg-muted file:px-2.5 file:py-1.5 file:text-sm file:font-medium"
+          />
+        </div>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction onClick={() => retry.mutate()}>Retry</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 

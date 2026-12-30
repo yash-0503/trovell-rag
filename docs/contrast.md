@@ -32,11 +32,14 @@ Every ratio below is the WCAG 2.1 relative-luminance contrast between two tokens
 | secondary-foreground / secondary | 11.15:1 | 10.76:1 | 4.5:1 | PASS |
 | secondary-foreground / secondary (80%) | 11.37:1 | 11.35:1 | 4.5:1 | PASS |
 | destructive-foreground / destructive | 8.11:1 | 5.08:1 | 4.5:1 | PASS |
+| destructive-foreground / destructive hover | 9.60:1 | 6.25:1 | 4.5:1 | PASS |
+| input / background | 3.46:1 | 4.07:1 | 3.0:1 | PASS |
+| input / popover | 3.82:1 | 3.72:1 | 3.0:1 | PASS |
 | focus ring / background | 4.70:1 | 5.32:1 | 3.0:1 | PASS |
 | focus ring / accent | 4.13:1 | 4.60:1 | 3.0:1 | PASS |
 | the active nav icon / accent | 4.13:1 | 4.60:1 | 3.0:1 | PASS |
 
-The threshold column says what each pair is judged against: 4.5:1 for text (WCAG 1.4.3) and 3.0:1 for the focus ring and the icons (WCAG 1.4.11). The only large text in the product is the 24px metric number, and it uses the `foreground / background` pairing, which clears 4.5:1 as well — so no row needs the relaxed 3:1 threshold.
+The threshold column says what each pair is judged against: 4.5:1 for text (WCAG 1.4.3) and 3.0:1 for the focus ring, the icons and the field boundary (WCAG 1.4.11). The only large text in the product is the 24px metric number, and it uses the `foreground / background` pairing, which clears 4.5:1 as well — so no row needs the relaxed 3:1 threshold.
 
 Where each pair comes from:
 
@@ -66,6 +69,9 @@ Where each pair comes from:
 - **secondary-foreground / secondary** — the secondary button and badge.
 - **secondary-foreground / secondary (80%)** — the secondary button, hovered.
 - **destructive-foreground / destructive** — the destructive button in a dialog.
+- **destructive-foreground / destructive hover** — the destructive button, hovered.
+- **input / background** — the input, select and textarea boundary.
+- **input / popover** — the same boundary, inside a dialog.
 - **focus ring / background** — the focus outline on the page ground.
 - **focus ring / accent** — the focus outline around an accent row.
 - **the active nav icon / accent** — the active nav item's icon and its 2px rail.
@@ -91,6 +97,14 @@ The four above are corrections to the palette. These two are corrections to the 
 
 6. **The active nav icon is not the signal fill.** The active nav item paints on the accent wash, and the wash already contains the signal orange — the icon and the 2px rail measured 2.32:1 in the light theme, which is below the 3:1 that a non-text indicator needs. The dim signal clears it in both themes: 4.13:1 on the light wash and 4.60:1 on the dark one.
 
+## Two more, found the same way
+
+The two above were found by measuring the product. These two were found the same way, in the pairings the product had left unmeasured.
+
+7. **The field's boundary is a token of its own.** An input's fill is the page fill, so the rule around it is the only cue that there is a field at all, and WCAG 1.4.11 asks 3:1 of that cue. The rule was the brand's `--color-rule`, which measures 1.48:1 on the paper ground. The field now draws its own `--input`, which measures 3.46:1 on the paper ground and 3.82:1 inside a dialog in the light theme, and 4.07:1 and 3.72:1 in the dark one. `--border` stays light, because the rules around cards, dialogs and tables are decorative and decorative borders are exempt.
+
+8. **The destructive button's hover is a token of its own.** The fill was reduced to 90% opacity on hover, which is lighter than the solid fill, and the dark theme's near-black label lost contrast against it: 6.64:1 in the light theme and 4.38:1 in the dark one, against the 4.5:1 that text needs. The two themes put the label on opposite sides of the fill — the light theme's label is near-white and the dark theme's is near-black — so one opacity cannot serve both. The hover is `--destructive-hover` now: it darkens in the light theme and lightens in the dark one, and measures 9.60:1 and 6.25:1.
+
 ## The accent wash
 
 `--accent` is `#ff4f1f1f` — the signal orange at 12% — so it is not a colour of its own. Composited over the light ground it becomes #efd4c0, over the dark ground #382018, and over the popover, which is what a menu row sits on, #f8ddcd and #40271e.
@@ -103,7 +117,4 @@ The dashboard never renders `text-muted-foreground` at reduced opacity — there
 
 ## Known misses
 
-These pairings fall short of the threshold the table uses. Each one is a real rendering in the product, so it is measured and named here rather than quietly dropped.
-
-- **destructive-foreground / destructive (90%)** — 6.64:1 light, 4.38:1 dark, against 4.5:1. It is the destructive button, hovered. The 90% fill is lighter than the solid one, so the dark label loses contrast against it.
-- **border / background** — 1.48:1 light, 1.73:1 dark, against 3.0:1. It is the input, select and textarea boundary. The rule colour is a hairline, but the input's fill is the page fill, so the border is the only cue that there is a field at all. WCAG 1.4.11 asks 3:1 of that cue. The borders around dialogs and cards are decorative, and decorative borders are exempt.
+There are none. Every pairing the product renders is measured above, and each one clears the threshold it is judged against.

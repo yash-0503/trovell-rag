@@ -370,7 +370,7 @@ function KeyRow({ record }: { record: ApiKeyRecord }) {
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => revoke.mutate()}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              className="bg-destructive text-destructive-foreground hover:bg-destructive-hover"
             >
               Revoke
             </AlertDialogAction>

@@ -70,6 +70,13 @@ export default function KnowledgeBasesPage() {
   const selectedId = get('kb');
   const [query, setQuery] = React.useState('');
   const [creating, setCreating] = React.useState(false);
+  // The dialogs are rendered by the page, not by the menu items that
+  // open them: a dialog inside the dropdown's tree is unmounted with
+  // the dropdown when the menu closes, and it closes itself before it
+  // can be seen. See DeleteKnowledgeBaseDialog.
+  const [dialog, setDialog] = React.useState<
+    { kind: 'delete' | 'reindex'; kbId: string; kbName: string } | null
+  >(null);
 
   const queryClient = useQueryClient();
 
@@ -211,8 +218,16 @@ export default function KnowledgeBasesPage() {
                         <DropdownMenuItem onSelect={() => select(kb.kb_id)}>
                           Open
                         </DropdownMenuItem>
-                        <ReindexItem kbId={kb.kb_id} kbName={kb.name} />
-                        <DeleteItem kbId={kb.kb_id} kbName={kb.name} />
+                        <ReindexItem
+                          onReindex={() =>
+                            setDialog({ kind: 'reindex', kbId: kb.kb_id, kbName: kb.name })
+                          }
+                        />
+                        <DeleteItem
+                          onDelete={() =>
+                            setDialog({ kind: 'delete', kbId: kb.kb_id, kbName: kb.name })
+                          }
+                        />
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </TableCell>
@@ -285,18 +300,58 @@ export default function KnowledgeBasesPage() {
           queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeBases })
         }
       />
+
+      {dialog?.kind === 'delete' ? (
+        <DeleteKnowledgeBaseDialog
+          kbId={dialog.kbId}
+          kbName={dialog.kbName}
+          onClose={() => setDialog(null)}
+        />
+      ) : null}
+
+      {dialog?.kind === 'reindex' ? (
+        <ReindexKnowledgeBaseDialog
+          kbId={dialog.kbId}
+          kbName={dialog.kbName}
+          onClose={() => setDialog(null)}
+        />
+      ) : null}
     </div>
   );
 }
 
-function ReindexItem({ kbId, kbName }: { kbId: string; kbName: string }) {
+/**
+ * The menu item that starts a reindex.
+ *
+ * It opens nothing itself — the dialog lives on the page. See
+ * DeleteKnowledgeBaseDialog for why.
+ */
+function ReindexItem({ onReindex }: { onReindex: () => void }) {
+  return (
+    <DropdownMenuItem onSelect={onReindex}>
+      <RefreshCwIcon />
+      Reindex
+    </DropdownMenuItem>
+  );
+}
+
+/**
+ * The reindex confirmation, rendered by the page.
+ */
+function ReindexKnowledgeBaseDialog({
+  kbId,
+  kbName,
+  onClose,
+}: {
+  kbId: string;
+  kbName: string;
+  onClose: () => void;
+}) {
   const queryClient = useQueryClient();
-  const [open, setOpen] = React.useState(false);
 
   const reindex = useMutation({
     mutationFn: () => api.reindexKnowledgeBase(kbId),
     onSuccess: (result) => {
-      setOpen(false);
       void queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeBases });
       if (result.skipped.length) {
         toast.warning(
@@ -305,6 +360,7 @@ function ReindexItem({ kbId, kbName }: { kbId: string; kbName: string }) {
       } else {
         toast.success(`Re-queued ${result.queued} document(s).`);
       }
+      onClose();
     },
     onError: (error) => {
       toast.error((error as { detail?: string })?.detail ?? 'Could not reindex it.');
@@ -312,45 +368,64 @@ function ReindexItem({ kbId, kbName }: { kbId: string; kbName: string }) {
   });
 
   return (
-    <>
-      <DropdownMenuItem onSelect={() => setOpen(true)}>
-        <RefreshCwIcon />
-        Reindex
-      </DropdownMenuItem>
-      <AlertDialog open={open} onOpenChange={setOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Reindex {kbName}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Every document in this knowledge base will be parsed and chunked again. A
-              document whose source was not retained cannot be re-processed without
-              being uploaded again, and will be reported as skipped.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => reindex.mutate()}>
-              Reindex
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </>
+    <AlertDialog open onOpenChange={(next) => { if (!next) onClose(); }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Reindex {kbName}?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Every document in this knowledge base will be parsed and chunked again. A
+            document whose source was not retained cannot be re-processed without
+            being uploaded again, and will be reported as skipped.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction onClick={() => reindex.mutate()}>
+            Reindex
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
-function DeleteItem({ kbId, kbName }: { kbId: string; kbName: string }) {
+/**
+ * The menu item that starts a delete.
+ *
+ * It opens nothing itself: the dialog lives on the page, because a
+ * dialog rendered inside the dropdown's tree is unmounted the moment
+ * the menu closes — which is the same moment the dialog opens.
+ */
+function DeleteItem({ onDelete }: { onDelete: () => void }) {
+  return (
+    <DropdownMenuItem onSelect={onDelete} className="text-destructive">
+      <TrashIcon />
+      Delete
+    </DropdownMenuItem>
+  );
+}
+
+/**
+ * The delete confirmation, rendered by the page.
+ */
+function DeleteKnowledgeBaseDialog({
+  kbId,
+  kbName,
+  onClose,
+}: {
+  kbId: string;
+  kbName: string;
+  onClose: () => void;
+}) {
   const queryClient = useQueryClient();
-  const [open, setOpen] = React.useState(false);
   const [typed, setTyped] = React.useState('');
 
   const remove = useMutation({
     mutationFn: () => api.deleteKnowledgeBase(kbId),
     onSuccess: () => {
-      setOpen(false);
-      setTyped('');
       void queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeBases });
       toast.success(`Deleted “${kbName}”.`);
+      onClose();
     },
     onError: (error) => {
       toast.error((error as { detail?: string })?.detail ?? 'Could not delete it.');
@@ -358,42 +433,36 @@ function DeleteItem({ kbId, kbName }: { kbId: string; kbName: string }) {
   });
 
   return (
-    <>
-      <DropdownMenuItem onSelect={() => setOpen(true)} className="text-destructive">
-        <TrashIcon />
-        Delete
-      </DropdownMenuItem>
-      <AlertDialog open={open} onOpenChange={setOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete {kbName}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              A knowledge base that still holds documents is not deleted. Move or delete
-              its documents first.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="confirm-kb">Type the name to confirm</Label>
-            <Input
-              id="confirm-kb"
-              value={typed}
-              onChange={(event) => setTyped(event.target.value)}
-              placeholder={kbName}
-            />
-          </div>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={typed !== kbName}
-              onClick={() => remove.mutate()}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </>
+    <AlertDialog open onOpenChange={(next) => { if (!next) onClose(); }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Delete {kbName}?</AlertDialogTitle>
+          <AlertDialogDescription>
+            A knowledge base that still holds documents is not deleted. Move or delete
+            its documents first.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="confirm-kb">Type the name to confirm</Label>
+          <Input
+            id="confirm-kb"
+            value={typed}
+            onChange={(event) => setTyped(event.target.value)}
+            placeholder={kbName}
+          />
+        </div>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            disabled={typed !== kbName}
+            onClick={() => remove.mutate()}
+            className="bg-destructive text-destructive-foreground hover:bg-destructive-hover"
+          >
+            Delete
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 

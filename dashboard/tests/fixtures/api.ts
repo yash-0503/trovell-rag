@@ -262,6 +262,12 @@ export async function mockApi(page: Page, options: { authRequired?: boolean } = 
   });
 
   await page.route(`**/api/knowledge-bases/${KB_HANDBOOK}`, async (route: Route) => {
+    if (route.request().method() === 'DELETE') {
+      await route.fulfill({
+        json: { deleted: true, kb_id: KB_HANDBOOK, documents_deleted: 0 },
+      });
+      return;
+    }
     await route.fulfill({ json: { knowledge_base: knowledgeBases[0] } });
   });
 
@@ -280,6 +286,12 @@ export async function mockApi(page: Page, options: { authRequired?: boolean } = 
   });
 
   await page.route(`**/api/documents/${DOC_POLICY}**`, async (route: Route) => {
+    if (route.request().method() === 'DELETE') {
+      await route.fulfill({
+        json: { deleted: true, doc_id: DOC_POLICY, chunks_deleted: 96 },
+      });
+      return;
+    }
     await route.fulfill({
       json: { document: documents[0], chunks, chunk_total: chunks.length },
     });
