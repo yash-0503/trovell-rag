@@ -66,7 +66,7 @@ All seven module routes build and prerender as static: `overview`,
 
 - **`docs/contrast.md`** — the measured contrast table, generated from
   the tokens by `scripts/contrast_report.py` and kept honest by
-  `tests/test_dashboard_contrast.py`.
+  `tests/test_dashboard_contrast.py`. It has **no misses left**.
 - **README, CHANGELOG, CONTRIBUTING, SECURITY** — the dashboard's own
   section, the changelog entry, the note that `dashboard/` is a
   sub-project a Python-only maintainer can ignore, and the key model.
@@ -75,11 +75,16 @@ All seven module routes build and prerender as static: `overview`,
   and the published ports are loopback-only.
 - **`dashboard/tests/e2e/live.spec.ts`** — the live Playwright project,
   against the real FastAPI app with a stub embedder.
+- **The root-redirect fix** — `/dashboard` was redirecting to
+  `/dashboard/dashboard/overview` and 404'ing.
+- **The row-menu dialog fix** — the five confirmations opened from a
+  row menu were rendered inside the dropdown's tree and unmounted with
+  it. Nothing was ever shown.
 
 **Verified:** the Python suite passes; ruff clean; `mypy trovell`
 clean; the smoke test passes including the two dashboard checks; the
-mocked Playwright suites pass; the live Playwright project passes
-against the real app.
+mocked Playwright suites pass (39); the live Playwright project passes
+against the real app (7).
 
 ---
 
@@ -114,6 +119,16 @@ Frontend:
   "Inspect") had the same defect. The mocked suite never visited the
   root, so nothing caught it; there is now a test that loads
   `/dashboard` and asserts where it lands.
+- **A dialog inside a dropdown's tree is unmounted with the menu.**
+  All five row-menu confirmations (KB delete and reindex, document
+  delete, retry and re-process) were invisible: they appeared for the
+  ~400ms the menu's exit animation ran and then vanished with the
+  subtree. Render the dialog *outside* the menu — a sibling of the
+  `<DropdownMenu>`, not a child of its content. A React portal does
+  not help; the portal is still in the tree. The reference shape is
+  the topbar's connect gate. The regression test waits for
+  `[data-slot="dropdown-menu-content"]` to leave the DOM — waiting for
+  it to be hidden is not enough, it is hidden immediately.
 
 ---
 
