@@ -25,6 +25,17 @@
 
 import { expect, test } from '@playwright/test';
 
+/**
+ * A suffix that makes this run's names unique.
+ *
+ * Playwright reuses a server that is already running, so the live
+ * suite cannot assume a fresh corpus: a second run against the same
+ * server would try to create a knowledge base that already exists,
+ * and the server would answer 409 — a failure that says nothing
+ * about the dashboard.
+ */
+const RUN = Date.now().toString(36).slice(-6);
+
 /** A document small enough to parse in one chunk, and about the
  *  thing the dashboard is for: a policy someone has to find. */
 const NOTE = [
@@ -229,15 +240,15 @@ test('a knowledge base can be created against the real API', async ({ page }) =>
   await page.goto('/dashboard/knowledge-bases');
 
   await page.getByRole('button', { name: 'New knowledge base' }).click();
-  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Live Runbooks');
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill(`Live Runbooks ${RUN}`);
   await page.getByRole('button', { name: 'Create', exact: true }).click();
 
-  await expect(page.getByText('Created “Live Runbooks”')).toBeVisible();
+  await expect(page.getByText(`Created “Live Runbooks ${RUN}”`)).toBeVisible();
 
   // And it survives the round trip — the list is read back from the
   // server, not from the optimistic update.
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Live Runbooks', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: `Live Runbooks ${RUN}`, exact: true })).toBeVisible();
 });
 
 test.describe.serial('the corpus, end to end', () => {
@@ -251,7 +262,7 @@ test.describe.serial('the corpus, end to end', () => {
 
     await page.getByRole('button', { name: 'Upload documents' }).click();
     await page.getByLabel('Files').setInputFiles({
-      name: 'live-note.txt',
+      name: `live-note-${RUN}.txt`,
       mimeType: 'text/plain',
       buffer: Buffer.from(NOTE, 'utf-8'),
     });
@@ -260,11 +271,11 @@ test.describe.serial('the corpus, end to end', () => {
     // The document goes through the real queue and the real worker, so
     // it starts as pending and ends up complete. The wait is the
     // worker's; there is no shortcut for it.
-    const row = page.getByRole('button', { name: 'live-note.txt', exact: true });
+    const row = page.getByRole('button', { name: `live-note-${RUN}.txt`, exact: true });
     await expect(row).toBeVisible({ timeout: 30_000 });
 
     await row.click();
-    await expect(page.getByRole('heading', { name: 'live-note.txt' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: `live-note-${RUN}.txt` })).toBeVisible();
 
     // The chunk the worker wrote is there, and it is the text that
     // was uploaded.
