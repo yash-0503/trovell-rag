@@ -5,7 +5,7 @@ below is the state of the work and what is left; nothing below needs
 re-deriving.
 
 Branch: `feature/dashboard-backend`. The last commit on it is
-`ca06960`. Nothing is uncommitted except the scratch files listed at
+`35f91cc`. Nothing is uncommitted except the scratch files listed at
 the very bottom.
 
 ---
@@ -26,7 +26,7 @@ handoff are done, plus six things found along the way.
 | `c5f5f54` | The five broken row-menu dialogs, and the last two contrast misses |
 | `ca06960` | The six source files that were never committed, the filter contract tests, axe in both themes, the live assertions |
 
-**Verified at the last commit:** 924 Python tests pass; ruff clean;
+**Verified at the last commit:** 928 Python tests pass; ruff clean;
 `mypy trovell` clean; the smoke test passes; 46 mocked Playwright
 tests pass; 9 live Playwright tests pass against the real app; the
 contrast table has no misses left; a fresh clone of the repository
@@ -34,7 +34,7 @@ builds the dashboard.
 
 ---
 
-## The nine things found after the handoff
+## The ten things found after the handoff
 
 ### 1. The dashboard's root 404'd (you reported this)
 
@@ -145,7 +145,20 @@ deploy.
 `tests/test_filter_contract.py` covers both compilers and the
 portable predicate. Breaking either compiler on purpose fails it.
 
-### 9. Accessibility was checked in one theme, and the timeline drew no request
+### 9. The metadata and key stores shared one connection across threads
+
+The server log showed, once, `sqlite3.InterfaceError: bad parameter
+or other API misuse` at `rows = self._connect().execute(`. Both
+stores held one `sqlite3.Connection` and used it from every thread —
+including the telemetry writer, a background thread that flushes
+spans while the server is answering requests.
+
+The local store already keyed its connections by thread id; these
+two now do the same. The race is intermittent and did not reproduce
+in a test, so the regression guard is the property: two threads must
+not be handed the same connection.
+
+### 10. Accessibility was checked in one theme, and the timeline drew no request
 
 - The a11y spec looped the seven routes once, in light. The dark
   theme had a real violation: the destructive badge was 4.48:1

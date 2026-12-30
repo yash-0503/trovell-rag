@@ -186,6 +186,18 @@ colour is `#eb7360` now, and the contrast table measures the
 destructive tint over the card as well as over the page, because that
 is where the badge sits.
 
+### Fixed — the metadata and key stores shared one connection across threads
+
+Both held a single `sqlite3.Connection` and used it from every
+thread: the request threads, and the telemetry writer — the
+background thread that flushes spans while the server is answering
+requests. `check_same_thread=False` removes sqlite3's thread check
+and nothing else, and a statement in flight can be reset by another
+thread's use of the same connection.
+
+The local store already keyed its connections by thread id; these two
+now do the same.
+
 ### Fixed — the stage timeline never drew the request
 
 `STAGE_ORDER` did not list the `http` stage, so a request panel
