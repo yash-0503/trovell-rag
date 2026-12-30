@@ -22,27 +22,51 @@ const ROUTES = [
   '/dashboard/developers',
 ];
 
+/**
+ * Both themes.
+ *
+ * The palette is two sets of tokens, not one — the light theme is
+ * paper and ink, the dark one is stage and a different muted — and a
+ * colour that clears AA on one of them can fail on the other. A
+ * single-theme pass is a pass over half the product.
+ *
+ * `defaultTheme="system"` with `enableSystem`, so emulating the
+ * colour scheme is what selects the theme.
+ */
+const THEMES = ['light', 'dark'] as const;
+
 test.beforeEach(async ({ page }) => {
   await mockApi(page);
 });
 
-for (const route of ROUTES) {
-  test(`no obvious accessibility violations on ${route}`, async ({ page }) => {
-    await page.goto(route);
-    await page.waitForTimeout(400);
+for (const theme of THEMES) {
+  for (const route of ROUTES) {
+    test(`no obvious accessibility violations on ${route} in the ${theme} theme`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.goto(route);
+      await page.waitForTimeout(400);
 
-    const results = await new AxeBuilder({ page })
-      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
-      .analyze();
+      // The theme has to have actually taken. Without this the dark
+      // test could run the light theme and pass — twice over the
+      // same ground, which is exactly what it was doing before.
+      const applied = await page.evaluate(() => document.documentElement.className);
+      expect(applied, `${route} should be in the ${theme} theme`).toContain(theme);
 
-    const violations = results.violations.map((violation) => ({
-      id: violation.id,
-      impact: violation.impact,
-      nodes: violation.nodes.length,
-      help: violation.help,
-    }));
-    expect(violations).toEqual([]);
-  });
+      const results = await new AxeBuilder({ page })
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+        .analyze();
+
+      const violations = results.violations.map((violation) => ({
+        id: violation.id,
+        impact: violation.impact,
+        nodes: violation.nodes.length,
+        help: violation.help,
+      }));
+      expect(violations).toEqual([]);
+    });
+  }
 }
 
 test('the theme toggle changes the theme', async ({ page }) => {

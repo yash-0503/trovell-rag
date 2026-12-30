@@ -149,12 +149,12 @@
   --muted-foreground: var(--color-ink-dark);
   --accent: var(--color-signal-soft);
   --accent-foreground: #e8e1d3;
-  --destructive: #e0644f;
+  --destructive: #eb7360;
   --destructive-foreground: #1c1917;
   /* The dark theme's label is near-black, so the hover fill lightens
      rather than darkens — the opposite of the light theme, and the
      reason a single opacity cannot serve both. */
-  --destructive-hover: #eb7a66;
+  --destructive-hover: #f5907d;
   --border: var(--color-rule-dark);
   --input: #807970;
   --ring: var(--color-signal);

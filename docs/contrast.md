@@ -13,10 +13,12 @@ Every ratio below is the WCAG 2.1 relative-luminance contrast between two tokens
 | foreground / accent | 10.87:1 | 11.63:1 | 4.5:1 | PASS |
 | foreground (70%) / accent | 4.82:1 | 6.42:1 | 4.5:1 | PASS |
 | accent-foreground / accent | 11.87:1 | 10.57:1 | 4.5:1 | PASS |
-| destructive / background | 6.98:1 | 5.08:1 | 4.5:1 | PASS |
-| destructive / popover | 7.71:1 | 4.64:1 | 4.5:1 | PASS |
-| destructive / destructive tint | 5.91:1 | 4.52:1 | 4.5:1 | PASS |
-| foreground / destructive tint | 10.47:1 | 11.96:1 | 4.5:1 | PASS |
+| destructive / background | 6.98:1 | 5.96:1 | 4.5:1 | PASS |
+| destructive / popover | 7.71:1 | 5.44:1 | 4.5:1 | PASS |
+| destructive / destructive tint | 5.91:1 | 5.19:1 | 4.5:1 | PASS |
+| destructive / destructive tint on a card | 6.50:1 | 4.71:1 | 4.5:1 | PASS |
+| destructive / card | 7.71:1 | 5.44:1 | 4.5:1 | PASS |
+| foreground / destructive tint | 10.47:1 | 11.71:1 | 4.5:1 | PASS |
 | muted-foreground / popover | 5.43:1 | 7.23:1 | 4.5:1 | PASS |
 | muted-foreground / muted (40%) | 4.73:1 | 7.31:1 | 4.5:1 | PASS |
 | foreground / muted | 11.15:1 | 10.76:1 | 4.5:1 | PASS |
@@ -31,8 +33,8 @@ Every ratio below is the WCAG 2.1 relative-luminance contrast between two tokens
 | primary-foreground / primary (90%) | 5.68:1 | 4.52:1 | 4.5:1 | PASS |
 | secondary-foreground / secondary | 11.15:1 | 10.76:1 | 4.5:1 | PASS |
 | secondary-foreground / secondary (80%) | 11.37:1 | 11.35:1 | 4.5:1 | PASS |
-| destructive-foreground / destructive | 8.11:1 | 5.08:1 | 4.5:1 | PASS |
-| destructive-foreground / destructive hover | 9.60:1 | 6.25:1 | 4.5:1 | PASS |
+| destructive-foreground / destructive | 8.11:1 | 5.96:1 | 4.5:1 | PASS |
+| destructive-foreground / destructive hover | 9.60:1 | 7.63:1 | 4.5:1 | PASS |
 | input / background | 3.46:1 | 4.07:1 | 3.0:1 | PASS |
 | input / popover | 3.82:1 | 3.72:1 | 3.0:1 | PASS |
 | focus ring / background | 4.70:1 | 5.32:1 | 3.0:1 | PASS |
@@ -53,6 +55,8 @@ Where each pair comes from:
 - **destructive / background** — the connection error in the topbar.
 - **destructive / popover** — the delete item in a dropdown menu.
 - **destructive / destructive tint** — the destructive badge and the destructive alert.
+- **destructive / destructive tint on a card** — the destructive badge in a table row, which sits on the card, not the ground.
+- **destructive / card** — the destructive text on a card, without the tint.
 - **foreground / destructive tint** — the retry button on the destructive alert.
 - **muted-foreground / popover** — dialog descriptions, menu labels, toasts.
 - **muted-foreground / muted (40%)** — a table row under the pointer.
@@ -93,7 +97,7 @@ The brand palette is not accessible as it stands. Four changes make it so, and t
 
 The four above are corrections to the palette. These two are corrections to the product, and they were found by measuring rather than by reading the tokens — a colour that fails on a *composited* background passes on the plain one, and axe-core cannot evaluate a composited background at all.
 
-5. **The destructive text is not at reduced opacity.** Every error message in the product sits on the 10% destructive tint, and the text was the destructive colour at 90% and 80%. On that tint those measured 5.00:1 and 4.17:1 against the 4.5:1 that text needs. Full-strength destructive clears it: 5.91:1 light, 4.52:1 dark. Reduced opacity on a tint is the same mistake as the muted foreground — the number goes down and nobody checks it.
+5. **The destructive text is not at reduced opacity.** Every error message in the product sits on the 10% destructive tint, and the text was the destructive colour at 90% and 80%. On that tint those measured 5.00:1 and 4.17:1 against the 4.5:1 that text needs. Full-strength destructive clears it: 5.91:1 light, 5.19:1 dark. Reduced opacity on a tint is the same mistake as the muted foreground — the number goes down and nobody checks it.
 
 6. **The active nav icon is not the signal fill.** The active nav item paints on the accent wash, and the wash already contains the signal orange — the icon and the 2px rail measured 2.32:1 in the light theme, which is below the 3:1 that a non-text indicator needs. The dim signal clears it in both themes: 4.13:1 on the light wash and 4.60:1 on the dark one.
 
@@ -103,7 +107,7 @@ The two above were found by measuring the product. These two were found the same
 
 7. **The field's boundary is a token of its own.** An input's fill is the page fill, so the rule around it is the only cue that there is a field at all, and WCAG 1.4.11 asks 3:1 of that cue. The rule was the brand's `--color-rule`, which measures 1.48:1 on the paper ground. The field now draws its own `--input`, which measures 3.46:1 on the paper ground and 3.82:1 inside a dialog in the light theme, and 4.07:1 and 3.72:1 in the dark one. `--border` stays light, because the rules around cards, dialogs and tables are decorative and decorative borders are exempt.
 
-8. **The destructive button's hover is a token of its own.** The fill was reduced to 90% opacity on hover, which is lighter than the solid fill, and the dark theme's near-black label lost contrast against it: 6.64:1 in the light theme and 4.38:1 in the dark one, against the 4.5:1 that text needs. The two themes put the label on opposite sides of the fill — the light theme's label is near-white and the dark theme's is near-black — so one opacity cannot serve both. The hover is `--destructive-hover` now: it darkens in the light theme and lightens in the dark one, and measures 9.60:1 and 6.25:1.
+8. **The destructive button's hover is a token of its own.** The fill was reduced to 90% opacity on hover, which is lighter than the solid fill, and the dark theme's near-black label lost contrast against it: 6.64:1 in the light theme and 5.11:1 in the dark one, against the 4.5:1 that text needs. The two themes put the label on opposite sides of the fill — the light theme's label is near-white and the dark theme's is near-black — so one opacity cannot serve both. The hover is `--destructive-hover` now: it darkens in the light theme and lightens in the dark one, and measures 9.60:1 and 7.63:1.
 
 ## The accent wash
 

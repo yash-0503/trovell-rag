@@ -1,17 +1,22 @@
 # ---------- Python ----------
+# These are anchored to the repository root. An unanchored `lib/`
+# matches any directory of that name at any depth — and it caught
+# `dashboard/src/lib/`, which is *source*: the API client, the
+# formatters and `cn()` all live there, so a fresh clone could not
+# build the dashboard at all.
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
 .Python
-build/
+/build/
 develop-eggs/
-dist/
+/dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+/lib/
+/lib64/
 parts/
 sdist/
 var/

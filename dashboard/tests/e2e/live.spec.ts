@@ -118,6 +118,113 @@ test('the shell talks to the real API', async ({ page }) => {
   await expect(metrics.getByText('Knowledge bases', { exact: true })).toBeVisible();
 });
 
+test('the overview numbers are the numbers the API returns', async ({ page }) => {
+  await page.goto('/dashboard/overview');
+
+  const metrics = page.locator('[data-slot="metric-strip"]');
+  await expect(metrics).toBeVisible();
+
+  // What the page says, read off the DOM: every cell is a label and
+  // a value, in that order.
+  const shown = await metrics.locator(':scope > div').evaluateAll((cells) =>
+    cells.map((cell) => {
+      const spans = cell.querySelectorAll('span');
+      return {
+        label: (spans[0]?.textContent ?? '').trim(),
+        value: (spans[1]?.textContent ?? '').trim(),
+      };
+    }),
+  );
+
+  // What the API says. The same request the page made.
+  const overview = await (await page.request.get('/api/stats/overview')).json();
+  const totals = overview.totals;
+
+  const valueOf = (label: string) => shown.find((cell) => cell.label === label)?.value;
+
+  expect(valueOf('Documents')).toBe(String(totals.documents));
+  expect(valueOf('Knowledge bases')).toBe(String(totals.knowledge_bases));
+  expect(valueOf('Chunks')).toBe(String(totals.chunks));
+});
+
+test('the observability durations are the durations the API recorded', async ({ page }) => {
+  // A search, so the server records a request with stages.
+  const search = await page.request.post('/search', {
+    data: { query: 'retention policy', top_k: 3 },
+  });
+  expect(search.ok()).toBe(true);
+
+  // The recorded request, from the API.
+  //
+  // The writer is a background thread with a queue, so the span is
+  // not in the table the instant the response comes back. Polling for
+  // it is not a workaround — it is what the product does too.
+  await expect
+    .poll(
+      async () => {
+        const listing = await (await page.request.get('/api/events?limit=50')).json();
+        return listing.events.some(
+          (event: { operation: string | null; stage: string }) =>
+            event.operation === 'POST /search' && event.stage === 'http',
+        );
+      },
+      { timeout: 15_000, message: 'the search should have been recorded' },
+    )
+    .toBe(true);
+
+  const listing = await (await page.request.get('/api/events?limit=50')).json();
+  const http = listing.events.find(
+    (event: { operation: string | null; stage: string }) =>
+      event.operation === 'POST /search' && event.stage === 'http',
+  );
+  expect(http, 'the search should have been recorded').toBeTruthy();
+
+  const detail = await (await page.request.get(`/api/events/${http.event_id}`)).json();
+  const siblings: { stage: string; duration_ms: number | null }[] =
+    detail.request?.events ?? [];
+
+  // The per-stage totals the page is about to draw, computed the way
+  // the page computes them — `formatDuration` in `src/lib/format.ts`.
+  const totals = new Map<string, number>();
+  for (const event of siblings) {
+    totals.set(event.stage, (totals.get(event.stage) ?? 0) + (event.duration_ms ?? 0));
+  }
+  expect(totals.size, 'the request should have stages').toBeGreaterThan(0);
+
+  await page.goto(`/dashboard/observability?event=${http.event_id}`);
+
+  // The panel opens on the event, and its Timeline tab draws one row
+  // per stage with that stage's total.
+  await expect(page.getByRole('tab', { name: 'Timeline' })).toBeVisible();
+
+  const panel = page.getByRole('tabpanel');
+  await expect(panel).toBeVisible();
+
+  const drawn = await panel
+    .locator('[data-numeric]')
+    .evaluateAll((nodes) => nodes.map((node) => (node.textContent ?? '').trim()));
+
+  for (const [stage, total] of totals) {
+    expect(drawn, `the ${stage} stage's duration should be on the page`).toContain(
+      formatDuration(total),
+    );
+  }
+});
+
+/** The duration, the way `src/lib/format.ts` writes it.
+ *
+ *  Mirrored rather than imported: the test is about the *server's*
+ *  numbers reaching the screen, so the formatting has to be checked
+ *  against what the page independently produces. */
+function formatDuration(ms: number): string {
+  if (ms < 1) return '<1 ms';
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)} s`;
+  const minutes = Math.floor(ms / 60_000);
+  const seconds = Math.round((ms % 60_000) / 1000);
+  return `${minutes}m ${seconds}s`;
+}
+
 test('a knowledge base can be created against the real API', async ({ page }) => {
   await page.goto('/dashboard/knowledge-bases');
 
