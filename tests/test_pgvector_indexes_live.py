@@ -27,6 +27,7 @@ server's own `chunks` table is left alone.
 
 from __future__ import annotations
 
+import json
 import random
 import uuid
 
@@ -38,7 +39,13 @@ from tests.pg_live import (
     live_dsn,
     pg_available,
 )
-from trovell.adapters import _PG_IS_PARENT_FALSE
+from trovell.adapters import (
+    _PG_CHILDREN_INDEX,
+    _PG_INDEXES,
+    _PG_IS_PARENT_FALSE,
+    _PG_OLD_CHILDREN_INDEX,
+    _pg_index_valid,
+)
 from trovell.models import ChunkRecord, SourceMetadata
 
 DIM = 4
@@ -116,8 +123,8 @@ class TestPgVectorIndexesLive:
         assert "vector_cosine_ops" in indexes["idx_chunks_embedding_hnsw"][1]
         assert indexes["idx_chunks_doc_id"][0] is True
         assert "(doc_id)" in indexes["idx_chunks_doc_id"][1]
-        assert indexes["idx_chunks_embedding_hnsw_children"][0] is True
-        assert "WHERE" in indexes["idx_chunks_embedding_hnsw_children"][1]
+        assert indexes["idx_chunks_embedding_hnsw_children_v2"][0] is True
+        assert "WHERE" in indexes["idx_chunks_embedding_hnsw_children_v2"][1]
 
     def test_the_search_uses_the_vector_index(self, adapter):
         """The plan is the proof: an `Index Scan using
@@ -150,7 +157,7 @@ class TestPgVectorIndexesLive:
                     (q,),
                 ).fetchall()
             )
-        assert "idx_chunks_embedding_hnsw_children" in plan
+        assert "idx_chunks_embedding_hnsw_children_v2" in plan
         assert "Seq Scan" not in plan
 
     def test_the_filtered_search_returns_top_k_rows(self, adapter):
@@ -207,3 +214,99 @@ class TestPgVectorIndexesLive:
         adapter.upsert([record])
         adapter.upsert([record])
         assert adapter.count_chunks() == CORPUS
+
+
+@pytest.mark.skipif(not _pg_available(), reason="no live Postgres at PG_CONN")
+class TestIsParentFilterLive:
+    @pytest.fixture
+    def adapter(self):
+        from trovell.adapters import PgVectorAdapter
+
+        ensure_schema()
+        dsn = live_dsn()
+        drop_chunks_table(dsn)
+        adapter = PgVectorAdapter(conn_info=dsn)
+        adapter.ensure_collection("documents", DIM)
+        yield adapter
+        adapter.close()
+
+    @staticmethod
+    def _insert(adapter, i, payload):
+        """Write a row the way a producer outside this library would."""
+        chunk_id = str(uuid.UUID(int=i))
+        with adapter.pool.connection() as conn:
+            conn.execute(
+                "INSERT INTO chunks (chunk_id, doc_id, embedding, payload) "
+                "VALUES (%s, 'doc', '[1,0,0,0]', %s)",
+                (chunk_id, json.dumps(payload)),
+            )
+        return chunk_id
+
+    def test_a_malformed_is_parent_is_not_a_parent(self, adapter):
+        """One `is_parent` that is not a boolean used to fail every
+        filtered search."""
+        children = {
+            self._insert(adapter, i, payload)
+            for i, payload in enumerate([
+                {"is_parent": "maybe"},
+                {"is_parent": False},
+                {"is_parent": None},
+                {},
+            ])
+        }
+        self._insert(adapter, 10, {"is_parent": True})
+        hits = adapter.search_children([1.0, 0.0, 0.0, 0.0], top_k=10)
+        assert {hit["chunk_id"] for hit in hits} == children
+
+    def test_the_old_children_index_is_replaced(self, adapter):
+        """An index from an earlier release has the cast in it, so it
+        rejects the malformed row at write time."""
+        with adapter.pool.connection() as conn:
+            conn.execute("DROP INDEX idx_chunks_embedding_hnsw_children_v2")
+            conn.execute(
+                "CREATE INDEX idx_chunks_embedding_hnsw_children "
+                "ON chunks USING hnsw (embedding vector_cosine_ops) "
+                "WHERE COALESCE((payload->>'is_parent')::boolean, false) = false"
+            )
+        adapter.ensure_collection("documents", DIM)
+        with adapter.pool.connection() as conn:
+            names = {
+                row[0] for row in conn.execute(
+                    "SELECT c.relname FROM pg_index i "
+                    "JOIN pg_class c ON c.oid = i.indexrelid "
+                    "WHERE i.indrelid = to_regclass('chunks') AND i.indisvalid"
+                ).fetchall()
+            }
+        assert "idx_chunks_embedding_hnsw_children_v2" in names
+        assert "idx_chunks_embedding_hnsw_children" not in names
+        self._insert(adapter, 1, {"is_parent": "maybe"})
+
+    def test_the_old_children_index_is_kept_until_the_new_one_is_valid(
+        self, adapter, monkeypatch, caplog
+    ):
+        """A failed build must not leave the table with neither index,
+        and the next good build replaces the old one."""
+        old, new = _PG_OLD_CHILDREN_INDEX, _PG_CHILDREN_INDEX
+
+        def valid():
+            with adapter.pool.connection() as conn:
+                return _pg_index_valid(conn, old), _pg_index_valid(conn, new)
+
+        with adapter.pool.connection() as conn:
+            conn.execute(f"DROP INDEX {new}")
+            conn.execute(
+                f"CREATE INDEX {old} "
+                "ON chunks USING hnsw (embedding vector_cosine_ops) "
+                "WHERE COALESCE((payload->>'is_parent')::boolean, false) = false"
+            )
+        with monkeypatch.context() as patch:
+            patch.setattr("trovell.adapters._PG_INDEXES", tuple(
+                (name, f"{ddl} AND no_such_column" if name == new else ddl, needs)
+                for name, ddl, needs in _PG_INDEXES
+            ))
+            with caplog.at_level("ERROR", logger="ingest.adapters"):
+                adapter.ensure_collection("documents", DIM)
+        assert valid() == (True, None)
+        assert f"old {old} index is kept" in caplog.text
+        adapter.ensure_collection("documents", DIM)
+        assert valid() == (None, True)

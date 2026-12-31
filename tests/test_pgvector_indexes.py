@@ -18,8 +18,10 @@ from unittest.mock import MagicMock
 import pytest
 
 from trovell.adapters import (
+    _PG_CHILDREN_INDEX,
     _PG_INDEXES,
     _PG_IS_PARENT_FALSE,
+    _PG_OLD_CHILDREN_INDEX,
     PgVectorAdapter,
 )
 
@@ -100,7 +102,8 @@ class TestPgVectorIndexDDL:
         adapter, conn = _make_pg_adapter()
         adapter.ensure_collection("documents", 4)
         assert any(
-            "idx_chunks_embedding_hnsw_children" in s
+            'CREATE INDEX CONCURRENTLY IF NOT EXISTS '
+            '"idx_chunks_embedding_hnsw_children_v2"' in s
             and "WHERE" in s
             and _PG_IS_PARENT_FALSE in s
             for s in _statements(conn)
@@ -115,7 +118,8 @@ class TestPgVectorIndexDDL:
         adapter.ensure_collection("documents", 4)
         index_ddl = next(
             s for s in _statements(conn)
-            if "idx_chunks_embedding_hnsw_children" in s
+            if 'CREATE INDEX CONCURRENTLY IF NOT EXISTS '
+            '"idx_chunks_embedding_hnsw_children_v2"' in s
         )
         cursor = MagicMock()
         cursor.fetchall.return_value = []
@@ -224,5 +228,93 @@ class TestPgVectorIndexDDL:
         # The doc_id index is a btree — it needs no extension
         # features, so it is still built.
         assert any("idx_chunks_doc_id" in s for s in statements)
-        assert not any("idx_chunks_embedding_hnsw" in s for s in statements)
+        assert not any(
+            "idx_chunks_embedding_hnsw" in s and "CREATE INDEX" in s
+            for s in statements
+        )
         assert any("pgvector" in record.message for record in caplog.records)
+
+
+class TestOldChildrenIndex:
+    """The children index of earlier releases casts `is_parent` to
+    boolean, so it rejects a payload where that is not possible."""
+
+    DROP = (
+        "DROP INDEX CONCURRENTLY IF EXISTS "
+        '"idx_chunks_embedding_hnsw_children"'
+    )
+
+    @staticmethod
+    def _server(conn, indexes, fail=()):
+        """Answer the catalog query from `indexes` (name -> valid), and
+        make the statements that start with a prefix in `fail` and hold
+        its quoted index name fail."""
+
+        def execute(statement, params=(), *args, **kwargs):
+            for prefix, name in fail:
+                if statement.startswith(prefix) and f'"{name}"' in statement:
+                    raise RuntimeError("canceling statement due to lock timeout")
+            result = MagicMock()
+            result.fetchone.return_value = None
+            result.fetchall.return_value = (
+                [(indexes[params[0]],)]
+                if "pg_index" in statement and params and params[0] in indexes
+                else []
+            )
+            return result
+
+        conn.execute.side_effect = execute
+
+    def test_the_new_index_does_not_cast(self):
+        ddl = {name: ddl for name, ddl, _needs in _PG_INDEXES}
+        assert "::boolean" not in ddl["idx_chunks_embedding_hnsw_children_v2"]
+        assert "idx_chunks_embedding_hnsw_children" not in ddl
+
+    def test_the_old_index_is_dropped_once_the_new_one_is_valid(self):
+        adapter, conn = _make_pg_adapter()
+        self._server(
+            conn, {_PG_CHILDREN_INDEX: True, _PG_OLD_CHILDREN_INDEX: True}
+        )
+        adapter.ensure_collection("documents", 4)
+        assert _statements(conn).count(self.DROP) == 1
+
+    @pytest.mark.parametrize("state", [
+        {_PG_OLD_CHILDREN_INDEX: True},
+        {_PG_CHILDREN_INDEX: False, _PG_OLD_CHILDREN_INDEX: True},
+    ], ids=["missing", "invalid"])
+    def test_the_old_index_is_kept_when_the_new_one_fails(self, state, caplog):
+        """A failed build must not leave the table with neither index."""
+        adapter, conn = _make_pg_adapter()
+        self._server(conn, state, fail=[("CREATE INDEX", _PG_CHILDREN_INDEX)])
+        with caplog.at_level("ERROR", logger="ingest.adapters"):
+            adapter.ensure_collection("documents", 4)
+        assert self.DROP not in _statements(conn)
+        errors = [
+            r.getMessage() for r in caplog.records if r.levelname == "ERROR"
+        ]
+        assert any(
+            f"old {_PG_OLD_CHILDREN_INDEX} index is kept" in m for m in errors
+        ), errors
+
+    def test_no_error_when_there_is_no_old_index(self, caplog):
+        adapter, conn = _make_pg_adapter()
+        self._server(conn, {}, fail=[("CREATE INDEX", _PG_CHILDREN_INDEX)])
+        with caplog.at_level("ERROR", logger="ingest.adapters"):
+            adapter.ensure_collection("documents", 4)
+        assert not [r for r in caplog.records if r.levelname == "ERROR"]
+
+    def test_a_failed_drop_says_that_writes_still_fail(self, caplog):
+        adapter, conn = _make_pg_adapter()
+        self._server(
+            conn,
+            {_PG_CHILDREN_INDEX: True, _PG_OLD_CHILDREN_INDEX: True},
+            fail=[("DROP INDEX", _PG_OLD_CHILDREN_INDEX)],
+        )
+        with caplog.at_level("WARNING", logger="ingest.adapters"):
+            adapter.ensure_collection("documents", 4)
+        messages = [record.getMessage() for record in caplog.records]
+        assert any(
+            "could not drop" in m
+            and "is_parent is not a boolean will still fail" in m
+            for m in messages
+        ), messages
