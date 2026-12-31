@@ -504,3 +504,12 @@ class JobStore:
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+            self._closed = True
+
+    def reopen_if_closed(self) -> None:
+        """Open a new connection when the same service starts again."""
+        if getattr(self, "_closed", False):
+            fresh = JobStore(self.db_path)
+            with self._lock:
+                self._conn = fresh._conn
+                self._closed = False

@@ -328,60 +328,70 @@ def main() -> int:
     parser, vision, ocr_adapter = _build_parser_and_ocr()
     embedder = _build_embedder()
     db = _build_db()
-    job_store = _build_job_store()
+    job_store = None
+    try:
+        job_store = _build_job_store()
 
-    if not db.health():
-        log.error("vector DB unhealthy at startup; exiting")
-        return 1
-    if not embedder.health():
-        log.error("embedder unhealthy at startup; exiting")
-        return 1
-    db.ensure_collection("documents", embedder.dimension)
-    log.info(
-        "worker %s ready (stale=%ds, poll=%.1f..%.1fs, job store=%s)",
-        WORKER_ID, STALE_SECONDS, POLL_BASE, POLL_MAX,
-        data_path("JOB_DB_PATH", "jobs.db"),
-    )
+        if not db.health():
+            log.error("vector DB unhealthy at startup; exiting")
+            return 1
+        if not embedder.health():
+            log.error("embedder unhealthy at startup; exiting")
+            return 1
+        db.ensure_collection("documents", embedder.dimension)
+        log.info(
+            "worker %s ready (stale=%ds, poll=%.1f..%.1fs, job store=%s)",
+            WORKER_ID, STALE_SECONDS, POLL_BASE, POLL_MAX,
+            data_path("JOB_DB_PATH", "jobs.db"),
+        )
 
-    backoff = POLL_BASE
-    while not _shutdown:
-        # Reclaim stale claims BEFORE claiming fresh work. Otherwise a
-        # worker that just booted would race against a slow worker
-        # still mid-job and could double-claim.
-        recovered = job_store.release_stale_claims(STALE_SECONDS, MAX_JOB_ATTEMPTS)
-        if recovered:
-            log.warning("recovered %d stale job(s) (worker crash / hang)", recovered)
-
-        try:
-            job = job_store.claim_next(WORKER_ID)
-        except sqlite3.OperationalError as exc:
-            # The job store is one SQLite file. The API enqueues into
-            # it while this worker claims from it, and a contended
-            # write raises "database is locked". That used to kill the
-            # worker process; now it is a pause.
-            log.warning("could not claim a job (%s); retrying", exc)
-            time.sleep(min(backoff, 5.0))
-            continue
-        if job is None:
-            # Empty queue — sleep with linear backoff so an idle
-            # single-host install doesn't burn CPU.
-            time.sleep(backoff)
-            backoff = min(backoff * 1.5, POLL_MAX)
-            continue
-
-        # Got a job — reset backoff so the next empty poll reacts fast.
         backoff = POLL_BASE
-        _process_one(job, parser, vision, ocr_adapter, embedder, db, job_store)
+        while not _shutdown:
+            # Reclaim stale claims BEFORE claiming fresh work. Otherwise a
+            # worker that just booted would race against a slow worker
+            # still mid-job and could double-claim.
+            recovered = job_store.release_stale_claims(STALE_SECONDS, MAX_JOB_ATTEMPTS)
+            if recovered:
+                log.warning("recovered %d stale job(s) (worker crash / hang)", recovered)
 
-        # Housekeeping: the job rows are a record of what happened, but
-        # the payloads in them were the user's documents.
-        purged = job_store.purge_terminal_jobs(JOB_RETENTION_SECONDS)
-        if purged:
-            log.info("purged %d finished job(s) older than %ss", purged, JOB_RETENTION_SECONDS)
+            try:
+                job = job_store.claim_next(WORKER_ID)
+            except sqlite3.OperationalError as exc:
+                # The job store is one SQLite file. The API enqueues into
+                # it while this worker claims from it, and a contended
+                # write raises "database is locked". That used to kill the
+                # worker process; now it is a pause.
+                log.warning("could not claim a job (%s); retrying", exc)
+                time.sleep(min(backoff, 5.0))
+                continue
+            if job is None:
+                # Empty queue — sleep with linear backoff so an idle
+                # single-host install doesn't burn CPU.
+                time.sleep(backoff)
+                backoff = min(backoff * 1.5, POLL_MAX)
+                continue
 
-    log.info("worker %s shutting down cleanly", WORKER_ID)
-    job_store.close()
-    return 0
+            # Got a job — reset backoff so the next empty poll reacts fast.
+            backoff = POLL_BASE
+            _process_one(job, parser, vision, ocr_adapter, embedder, db, job_store)
+
+            # Housekeeping: the job rows are a record of what happened, but
+            # the payloads in them were the user's documents.
+            purged = job_store.purge_terminal_jobs(JOB_RETENTION_SECONDS)
+            if purged:
+                log.info("purged %d finished job(s) older than %ss", purged, JOB_RETENTION_SECONDS)
+
+        log.info("worker %s shutting down cleanly", WORKER_ID)
+        return 0
+    finally:
+        try:
+            if job_store is not None:
+                job_store.close()
+        finally:
+            try:
+                db.close()
+            except Exception as exc:
+                log.warning("could not close the vector store: %s", exc)
 
 
 if __name__ == "__main__":

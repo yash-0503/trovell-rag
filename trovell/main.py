@@ -515,6 +515,8 @@ async def lifespan(app: FastAPI):
     module import, so tests that import `trovell.main` (e.g.
     `tests/test_v0_suite.py`) don't trigger the network call.
     """
+    if isinstance(job_store, JobStore):
+        job_store.reopen_if_closed()
     if embedder is None:
         # The embedding endpoint is not configured. Say exactly what to
         # do and stop, instead of failing later with a traceback.
@@ -586,6 +588,10 @@ async def lifespan(app: FastAPI):
             _get_db().close()
         except Exception as exc:  # pragma: no cover - shutdown path
             log.warning("could not close the vector store: %s", exc)
+        try:
+            job_store.close()
+        except Exception as exc:
+            log.warning("could not close the job store: %s", exc)
         # H1 — the preview pool's worker threads. They are idle after the
         # last request, but they are still threads; a reload would
         # otherwise leave the old ones behind.
