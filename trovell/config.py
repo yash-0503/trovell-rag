@@ -67,7 +67,7 @@ import logging
 import os
 from dataclasses import dataclass, fields
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 __all__ = [
     "DEFAULTS",
@@ -83,6 +83,7 @@ __all__ = [
     "parse_env_text",
     "read_env_file",
     "redacted_settings",
+    "resolve_str",
     "secret_keys",
 ]
 
@@ -110,6 +111,11 @@ DEFAULTS: Dict[str, str] = {
     "VECTOR_DB": "sqlite",
     "QDRANT_HOST": "localhost",
     "QDRANT_PORT": "6333",
+    # Empty means: leave the corresponding argument to the Qdrant
+    # client. The client uses HTTPS automatically when an API key is set.
+    "QDRANT_API_KEY": "",
+    "QDRANT_HTTPS": "",
+    "QDRANT_TIMEOUT": "",
     "PG_CONN": "postgresql://user:pass@pgvector:5432/db",
     # -- embeddings / provider --------------------------------------------
     # The base URL is any OpenAI-compatible server: Ollama's /v1, OpenAI,
@@ -421,6 +427,31 @@ def env_str(name: str, default: Optional[str] = None) -> str:
 
 
 
+def resolve_str(name: str, values: Optional[Mapping[str, str]] = None) -> str:
+    """Read a setting from the environment or from a supplied configuration.
+
+    With no supplied configuration this is the same as env_str().
+    When values is supplied (setup and doctor), the order is:
+
+    1. a non-empty value exported in the shell before any .env loaded,
+    2. a non-empty value in values,
+    3. the built-in default.
+
+    Values that another .env file merged into the environment are
+    never mixed into a supplied configuration.
+    """
+    if values is None:
+        return env_str(name)
+    if name in _SHELL_ENV:
+        shell = os.environ.get(name)
+        if shell is not None and shell.strip():
+            return shell.strip()
+    value = values.get(name)
+    if value is not None and value.strip():
+        return value.strip()
+    return DEFAULTS.get(name, "")
+
+
 #: Keys already reported as unparseable. The setting is read on hot
 #: paths, so the warning is issued once per key rather than per read.
 _WARNED_UNPARSEABLE: set = set()
@@ -489,6 +520,77 @@ def env_bool(name: str, default: Optional[bool] = None) -> bool:
     if default is not None:
         return default
     return DEFAULTS.get(name, "0") in ("1", "true", "yes", "on")
+
+
+def parse_qdrant_https(raw: str) -> Optional[bool]:
+    """Parse QDRANT_HTTPS. None keeps the Qdrant client's default."""
+    https = raw.strip().lower()
+    if not https:
+        return None
+    if https in ("1", "true", "yes", "on"):
+        return True
+    if https in ("0", "false", "no", "off"):
+        return False
+    raise ValueError("QDRANT_HTTPS must be one of: 1, true, yes, on, 0, false, no, off")
+
+
+def parse_qdrant_timeout(raw: str) -> Optional[int]:
+    """Parse QDRANT_TIMEOUT. None keeps the Qdrant client's default."""
+    timeout = raw.strip()
+    if not timeout:
+        return None
+    try:
+        seconds = int(timeout)
+    except ValueError:
+        raise ValueError("QDRANT_TIMEOUT must be a positive whole number of seconds") from None
+    if seconds <= 0:
+        raise ValueError("QDRANT_TIMEOUT must be a positive whole number of seconds")
+    return seconds
+
+
+def check_qdrant_transport(api_key: str, https: Optional[bool]) -> None:
+    """Refuse to send a Qdrant API key over plain HTTP."""
+    if api_key and https is False:
+        raise ValueError(
+            "QDRANT_HTTPS=false cannot be used with QDRANT_API_KEY: "
+            "it would send the API key over unencrypted HTTP. "
+            "Set QDRANT_HTTPS=true or remove QDRANT_HTTPS to use HTTPS."
+        )
+
+
+def qdrant_connection_options(values: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
+    """Validated keyword arguments for the Qdrant client."""
+    options: Dict[str, Any] = {}
+    api_key = resolve_str("QDRANT_API_KEY", values)
+    https = parse_qdrant_https(resolve_str("QDRANT_HTTPS", values))
+    check_qdrant_transport(api_key, https)
+    if api_key:
+        options["api_key"] = api_key
+    if https is not None:
+        options["https"] = https
+    timeout = parse_qdrant_timeout(resolve_str("QDRANT_TIMEOUT", values))
+    if timeout is not None:
+        options["timeout"] = timeout
+    return options
+
+
+def _settings_qdrant_https() -> Optional[bool]:
+    raw = env_str("QDRANT_HTTPS")
+    try:
+        return parse_qdrant_https(raw)
+    except ValueError:
+        # Keep the snapshot readable for doctor; building the client still fails.
+        _warn_unparseable("QDRANT_HTTPS", raw, "a boolean")
+        return None
+
+
+def _settings_qdrant_timeout() -> Optional[int]:
+    raw = env_str("QDRANT_TIMEOUT")
+    try:
+        return parse_qdrant_timeout(raw)
+    except ValueError:
+        _warn_unparseable("QDRANT_TIMEOUT", raw, "a positive whole number of seconds")
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -567,6 +669,11 @@ class Settings:
     log_level: str = "INFO"
     retrieval_lab_max_sessions: int = 16
 
+    # Appended to keep the positional order of existing fields.
+    qdrant_api_key: str = ""
+    qdrant_https: Optional[bool] = None
+    qdrant_timeout: Optional[int] = None
+
 
 def get_settings() -> Settings:
     """Return the resolved configuration as a frozen snapshot.
@@ -620,6 +727,9 @@ def get_settings() -> Settings:
         worker_job_timeout=env_float("WORKER_JOB_TIMEOUT"),
         log_level=env_str("LOG_LEVEL").upper(),
         retrieval_lab_max_sessions=env_int("RETRIEVAL_LAB_MAX_SESSIONS"),
+        qdrant_api_key=env_str("QDRANT_API_KEY"),
+        qdrant_https=_settings_qdrant_https(),
+        qdrant_timeout=_settings_qdrant_timeout(),
     )
 
 
@@ -627,6 +737,7 @@ SECRET_FIELDS: Dict[str, str] = {
     "api_key": "API_KEY",
     "embed_api_key": "EMBED_API_KEY",
     "cohere_api_key": "COHERE_API_KEY",
+    "qdrant_api_key": "QDRANT_API_KEY",
     "pg_conn": "PG_CONN",
 }
 

@@ -106,7 +106,7 @@ MODEL_DIMENSIONS = {
 }
 
 # Keys that must never be printed.
-SECRET_KEYS = ("EMBED_API_KEY", "COHERE_API_KEY", "API_KEY", "PG_CONN")
+SECRET_KEYS = ("EMBED_API_KEY", "COHERE_API_KEY", "API_KEY", "PG_CONN", "QDRANT_API_KEY")
 
 
 def redact(values: Dict[str, str]) -> Dict[str, str]:
@@ -332,6 +332,7 @@ def store_from_values(values: Dict[str, str]):
         return QdrantAdapter(
             host=values.get("QDRANT_HOST") or "localhost",
             port=int(values.get("QDRANT_PORT") or 6333),
+            connection_values=values,
         )
     from trovell.adapters import PgVectorAdapter
 
@@ -722,16 +723,63 @@ class _Wizard:
                 str(typer.prompt("Port", default=self.cur("QDRANT_PORT", "6333"))),
                 "chosen",
             )
+            self.ask_qdrant_options()
         elif store == "pgvector":
-            self.drop("QDRANT_HOST", "QDRANT_PORT", "LOCAL_DB_PATH")
+            self.drop(
+                "QDRANT_HOST", "QDRANT_PORT", "QDRANT_API_KEY", "QDRANT_HTTPS",
+                "QDRANT_TIMEOUT", "LOCAL_DB_PATH",
+            )
             self.set(
                 "PG_CONN",
                 typer.prompt("Postgres DSN", default=self.cur("PG_CONN")),
                 "chosen",
             )
         else:
-            self.drop("QDRANT_HOST", "QDRANT_PORT", "PG_CONN")
+            self.drop(
+                "QDRANT_HOST", "QDRANT_PORT", "QDRANT_API_KEY", "QDRANT_HTTPS",
+                "QDRANT_TIMEOUT", "PG_CONN",
+            )
             self.set("LOCAL_DB_PATH", self.cur("LOCAL_DB_PATH", "trovell_local.db"), "default")
+
+    def ask_qdrant_options(self) -> None:
+        """Optional Qdrant connection settings; blank keeps existing or default values."""
+        import typer
+
+        from trovell import config
+
+        prompts = (
+            ("QDRANT_API_KEY", "Qdrant API key (optional)"),
+            ("QDRANT_HTTPS", "Qdrant HTTPS, true or false (optional)"),
+            ("QDRANT_TIMEOUT", "Qdrant timeout in seconds (optional)"),
+        )
+        self.console.print("Press Enter to keep the current value, or leave it unset.")
+        for key, label in prompts:
+            current = self.cur(key)
+            while True:
+                secret = key in SECRET_KEYS
+                prompt = f"{label} [currently set]" if secret and current else label
+                answer = typer.prompt(
+                    prompt,
+                    default=current,
+                    hide_input=secret,
+                    show_default=bool(current) and not secret,
+                )
+                answer = str(answer).strip()
+                try:
+                    if key == "QDRANT_HTTPS":
+                        config.parse_qdrant_https(answer)
+                    elif key == "QDRANT_TIMEOUT":
+                        config.parse_qdrant_timeout(answer)
+                except ValueError as exc:
+                    self.console.print(str(exc), style="yellow")
+                    continue
+                break
+            if answer:
+                self.set(key, answer, "chosen")
+        try:
+            config.qdrant_connection_options(self.values)
+        except ValueError as exc:
+            self.console.print(str(exc), style="yellow")
 
     def ask_embeddings(self) -> None:
         import typer
@@ -979,7 +1027,8 @@ class _Wizard:
 # ---------------------------------------------------------------------------
 
 _SECTION_KEYS = {
-    "VECTOR_DB", "LOCAL_DB_PATH", "QDRANT_HOST", "QDRANT_PORT", "PG_CONN",
+    "VECTOR_DB", "LOCAL_DB_PATH", "QDRANT_HOST", "QDRANT_PORT", "QDRANT_API_KEY",
+    "QDRANT_HTTPS", "QDRANT_TIMEOUT", "PG_CONN",
     "EMBED_PROVIDER", "EMBED_BASE_URL", "EMBED_MODEL", "EMBED_DIM", "EMBED_API_KEY",
     "OCR_ENABLED", "OCR_PROVIDER", "OCR_LANG",
     "RERANK_ENABLED", "RERANK_PROVIDER", "RERANK_MODEL", "COHERE_API_KEY",
@@ -998,6 +1047,9 @@ def _review_sections(values: Dict[str, str]):
         store_rows = [
             ("Backend", "Qdrant"),
             ("Address", f"{g('QDRANT_HOST', 'localhost')}:{g('QDRANT_PORT', '6333')}"),
+            ("API key", "set (hidden)" if g("QDRANT_API_KEY") else "not set"),
+            ("HTTPS", g("QDRANT_HTTPS", "client default")),
+            ("Timeout", f"{g('QDRANT_TIMEOUT')} s" if g("QDRANT_TIMEOUT") else "client default"),
         ]
     elif store == "pgvector":
         store_rows = [

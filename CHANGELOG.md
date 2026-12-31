@@ -7,6 +7,17 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added — Qdrant API key, HTTPS and timeout settings
+
+`QDRANT_API_KEY`, `QDRANT_HTTPS` and `QDRANT_TIMEOUT` configure secured
+Qdrant servers, Qdrant Cloud and longer request timeouts. They can be
+set in the setup wizard, and `trovell doctor` shows whether the API key
+is set without printing it. Trovell refuses to send a Qdrant API key
+when `QDRANT_HTTPS=false` disables HTTPS.
+
+This adds new environment variables, so the next release is a minor
+version (0.3.0) under the versioning policy in CONTRIBUTING.md.
+
 ## [0.2.1] — 2026-12-26
 
 ### Fixed — the xlrd version pin, and the comment that explained it

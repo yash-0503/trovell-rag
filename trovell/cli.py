@@ -302,6 +302,9 @@ _MANAGED_BY_RUNTIME: Dict[str, str] = {
     "RERANK_MAX_LENGTH": "int",
     "FLASHRANK_CACHE_DIR": "str",
     "COHERE_API_KEY": "str",
+    "QDRANT_API_KEY": "str",
+    "QDRANT_HTTPS": "str",
+    "QDRANT_TIMEOUT": "str",
     "LOG_LEVEL": "str",
     "CORS_ALLOW_ORIGINS": "str",
     "ALLOWED_MIME_TYPES": "str",
@@ -317,7 +320,7 @@ _MANAGED_BY_RUNTIME: Dict[str, str] = {
 }
 
 # Keys whose values must never be echoed back to the terminal.
-_SECRET_RUNTIME_KEYS = {"COHERE_API_KEY"}
+_SECRET_RUNTIME_KEYS = {"COHERE_API_KEY", "QDRANT_API_KEY"}
 
 
 def _runtime_entries() -> Dict[str, Dict[str, Any]]:
@@ -541,6 +544,15 @@ def _validate(values: Dict[str, str]) -> List[str]:
                     "TESSERACT_CMD to its full path",
                 )
 
+    # Cross-key: Qdrant connection settings must be valid and safe.
+    if (effective.get("VECTOR_DB") or "").strip().lower() == "qdrant":
+        from trovell.config import qdrant_connection_options
+
+        try:
+            qdrant_connection_options(effective)
+        except ValueError as exc:
+            problems.append(str(exc))
+
     # Cross-key: RERANK_ENABLED=1 needs the matching extra.
     if effective.get("RERANK_ENABLED") == "1":
         provider = effective.get("RERANK_PROVIDER", "bge")
@@ -628,9 +640,12 @@ def _probe_vector_db(values: Dict[str, str]) -> Tuple[bool, str]:
         if backend == "qdrant":
             from qdrant_client import QdrantClient
 
+            from trovell.adapters import _qdrant_options
+
             client = QdrantClient(
                 host=values.get("QDRANT_HOST", "localhost"),
                 port=int(values.get("QDRANT_PORT", "6333")),
+                **_qdrant_options(values),
             )
             client.get_collections()
             return True, f"{values.get('QDRANT_HOST', 'localhost')}:{values.get('QDRANT_PORT', '6333')}"

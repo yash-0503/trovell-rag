@@ -512,9 +512,23 @@ def _quiet_pool_logs():
             logger.setLevel(level)
 
 
+def _qdrant_options(values: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """Optional connection settings; unset values keep the client's defaults."""
+    from trovell import config
+
+    return config.qdrant_connection_options(values)
+
+
 class QdrantAdapter:
-    def __init__(self, host: str, port: int = 6333):
-        self.client = _qdrant_client_cls()(host=host, port=port)
+    def __init__(
+        self,
+        host: str,
+        port: int = 6333,
+        *,
+        connection_values: Optional[Dict[str, str]] = None,
+    ):
+        options = _qdrant_options(connection_values)
+        self.client = _qdrant_client_cls()(host=host, port=port, **options)
 
     def ensure_collection(self, name: str, dim: int) -> None:
         from qdrant_client.models import Distance, VectorParams
