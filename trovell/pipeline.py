@@ -192,14 +192,17 @@ def describe_skipped(reasons: Optional[Dict[str, int]]) -> str:
     """
     if not reasons:
         return ""
+    failed = reasons.get("page_parse_failed", 0)
     pages = sum(
         count for reason, count in reasons.items()
-        if reason in PAGE_LEVEL_SKIP_REASONS
+        if reason in PAGE_LEVEL_SKIP_REASONS and reason != "page_parse_failed"
     )
-    elements = sum(reasons.values()) - pages
+    elements = sum(reasons.values()) - pages - failed
     parts = []
     if pages:
         parts.append(f"{pages} page(s) unreadable")
+    if failed:
+        parts.append(f"{failed} page(s) failed to parse")
     if elements:
         parts.append(f"{elements} image(s) skipped")
     return ", ".join(parts)
@@ -244,10 +247,19 @@ def ingest_document(
         # document. A document that lost *some* content is not a
         # failure — it completes, and the skips are reported.
         if skipped:
+            hint = "Enable OCR_ENABLED=1 or VISION_ENABLED=1 to read scanned pages."
+            if skipped.get("page_parse_failed"):
+                hint = (
+                    "Check that the PDF is not corrupt, and repair or re-export "
+                    "the pages that failed to parse before uploading it again."
+                )
+                if skipped.get("no_vision_or_ocr_adapter"):
+                    hint += (
+                        " For scanned pages, enable OCR_ENABLED=1 or VISION_ENABLED=1."
+                    )
             raise NoReadableContentError(
                 f"No readable content: {describe_skipped(skipped)} "
-                f"({format_skipped(skipped)}). "
-                "Enable OCR_ENABLED=1 or VISION_ENABLED=1 to read scanned pages.",
+                f"({format_skipped(skipped)}). {hint}",
                 skipped_elements=skipped_total,
                 skipped_reasons=skipped,
             )
